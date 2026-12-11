@@ -14,4 +14,6 @@ from population_gravity.read_config import ReadConfig
 from population_gravity.downscale_utilities import join_coords_to_value
 
 
-__all__ = ['Model', 'ProcessStep', 'ReadConfig', 'join_coords_to_value']
+__version__ = "1.2.0"
+
+__all__ = ['Model', 'ProcessStep', 'ReadConfig', 'join_coords_to_value', '__version__']

@@ -1,269 +1,257 @@
 """
-Model interface for the popultation_gravity model
+Model interface for the population_gravity model.
 
 @author   Chris R. Vernon
 @email:   chris.vernon@pnnl.gov
 
 License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
-
 """
 
-import logging
+from __future__ import annotations
+
 import os
 import time
+from typing import Any, Optional, Tuple
 
 import population_gravity.downscale_calibrate as calib
-
-from population_gravity.process_step import ProcessStep
-
-# Logger inherits ReadConfig
 from population_gravity.logger import Logger
+from population_gravity.process_step import ProcessStep
 
 
 class Model(Logger):
-    """Run the population downscaling model.
+    """Run the spatial population gravity calibration or downscaling model.
 
-    :param config_file:                         string. Full path to configuration YAML file with file name and
-                                                extension. If not provided by the user, the code will default to the
-                                                expectation of alternate arguments.
-
-    :param grid_coordinates_file:               string. Full path with file name and extension to the CSV file
-                                                containing the coordinates for each 1 km grid cell within the target
-                                                state. File includes a header with the fields XCoord, YCoord, FID.
-                                                Where data types and field descriptions are as follows:
-                                                (XCoord, float, X coordinate in meters),
-                                                (YCoord, float, Y coordinate in meters),
-                                                (FID, int, Unique feature id)
-
-    :param historical_suitability_raster:       string. Full path with file name and extension to the suitability
-                                                raster containing values from 0.0 to 1.0 for each 1 km grid cell
-                                                representing suitability depending on topographic and land use and
-                                                land cover characteristics within the target state.
-
-    :param base_rural_pop_raster:         string. Full path with file name and extension to a raster containing
-                                                rural population counts for each 1 km grid cell for the historical
-                                                base time step.
-
-    :param base_urban_pop_raster:         string. Full path with file name and extension to a raster containing
-                                                urban population counts for each 1 km grid cell for the historical
-                                                base time step.
-
-    :param projected_population_file:           string. Full path with file name and extension to a CSV file containing
-                                                population projections per year separated into urban and rural
-                                                categories.  Field descriptions for require fields as follows:
-                                                (Year, integer, four digit year),
-                                                (UrbanPop, float, population count for urban),
-                                                (RuralPop, float, population count for rural),
-                                                (Scenario, string, scenario as set in the `scenario` variable)
-
-    :param one_dimension_indices_file:          string. Full path with file name and extension to the text file
-                                                containing a file structured as a Python list (e.g. [0, 1]) that
-                                                contains the index of each grid cell when flattened from a 2D array to
-                                                a 1D array for the target state.
-
-    :param output_directory:                    string. Full path with file name and extension to the output directory
-                                                where outputs and the log file will be written.
-
-    :param alpha_urban:                         float. Alpha parameter for urban. Represents the degree to which the
-                                                population size of surrounding cells translates into the suitability
-                                                of a focal cell.  A positive value indicates that the larger the
-                                                population that is located within the 100 km neighborhood, the more
-                                                suitable the focal cell is.  More negative value implies less suitable.
-                                                Acceptable range:  -2.0 to 2.0
-
-    :param beta_urban:                          float. Beta parameter for urban. Reflects the significance of distance
-                                                to surrounding cells on the suitability of a focal cell.  Within 100 km,
-                                                beta determines how distance modifies the effect on suitability.
-                                                Acceptable range:  -0.5 to 2.0
-
-    :param alpha_rural:                         float. Alpha parameter for rural. Represents the degree to which the
-                                                population size of surrounding cells translates into the suitability
-                                                of a focal cell.  A positive value indicates that the larger the
-                                                population that is located within the 100 km neighborhood, the more
-                                                suitable the focal cell is.  More negative value implies less suitable.
-                                                Acceptable range:  -2.0 to 2.0
-
-    :param beta_rural:                          float. Beta parameter for rural. Reflects the significance of distance
-                                                to surrounding cells on the suitability of a focal cell.  Within 100 km,
-                                                beta determines how distance modifies the effect on suitability.
-                                                Acceptable range:  -0.5 to 2.0
-
-    :param scenario:                            string. String representing the scenario with no spaces. Must match
-                                                what is in the `projected_population_file` if passing population
-                                                projections in using a file.
-
-    :param state_name:                          string. Target state name with no spaces separated by an underscore.
-
-    :param historic_base_year:                  int. Four digit historic base year.
-
-    :param projection_year:                     int. Four digit first year to process for the projection.
-
-    :param projection_end_year:                 int. Four digit last year to process for the projection.
-
-    :param time_step:                           int. Number of steps (e.g. number of years between projections)
-
-    :param rural_pop_proj_n:                    float.  Rural population projection count for the projected year being
-                                                calculated.  These can be read from the `projected_population_file`
-                                                instead.
-
-    :param urban_pop_proj_n:                    float.  Urban population projection count for the projected year being
-                                                calculated.  These can be read from the `projected_population_file`
-                                                instead.
-
-    :param calibration_urban_year_one_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing urban population counts for each 1 km
-                                                grid cell for year one of the calibration.
-
-    :param calibration_urban_year_two_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing urban population counts for each 1 km
-                                                grid cell for year two of the calibration.
-
-    :param calibration_rural_year_one_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing rural population counts for each 1 km
-                                                grid cell for year one of the calibration.
-
-    :param calibration_rural_year_two_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing rural population counts for each 1 km
-                                                grid cell for year two of the  calibration.
-
-    :param kernel_distance_meters:              float. Distance kernel in meters; default 100,000 meters.
-
-    :param write_raster:                        boolean. Optionally export raster output; Default True
-
-    :param write_csv:                           boolean. Optionally export raster as a CSV file without nodata values
-
-    :param write_array2d:                       boolean. Optionally export a NumPy 2D array for each output in the shape
-                                                of the template raster
-
-    :param write_array1d:                       boolean. Optionally export a Numpy 1D flattened array of only grid cells
-                                                within the target state
-
-    :param run_number:                          int. Add on for the file name when running sensitivity analysis
-
-    :param write_logfile:                       boolean.  Optionally write log to file.; Default True
-
-    :param compress_csv:                        boolean.  Optionally compress CSV file to GZIP if outputting in CSV
-
-    :param output_total:                        boolean.  Choice to output total (urban + rural) dataset; Defualt True
-
+    Supports both legacy v1.x exact reproduction (``legacy_compat=True``, default)
+    and improved v2 scientific mode (``legacy_compat=False``, eliminating mask
+    leakage outside ``within_indices``, negative-alpha microscopic population
+    blowups, and empty-cell weighting at ``alpha == 0``).
     """
 
-    def __init__(self, config_file=None, grid_coordinates_file=None, historical_suitability_raster=None,
-                 base_rural_pop_raster=None, base_urban_pop_raster=None, projected_population_file=None,
-                 one_dimension_indices_file=None, output_directory=None, alpha_urban=None, beta_urban=None,
-                 alpha_rural=None, beta_rural=None, scenario=None, state_name=None, historic_base_year=None,
-                 projection_year=None, rural_pop_proj_n=None,
-                 urban_pop_proj_n=None, calibration_urban_year_one_raster=None, calibration_urban_year_two_raster=None,
-                 calibration_rural_year_one_raster=None, calibration_rural_year_two_raster=None,
-                 kernel_distance_meters=None, write_raster=True, write_csv=False, write_array1d=False,
-                 write_array2d=False, run_number='', write_logfile=True, compress_csv=True, output_total=True,
-                 write_suitability=False, pass_one_alpha_upper=1.0, pass_one_alpha_lower=-1.0,
-                 pass_one_beta_upper=1.0, pass_one_beta_lower=0.0, pass_two_alpha_upper=2.0, pass_two_alpha_lower=-2.0,
-                 pass_two_beta_upper=2.0, pass_two_beta_lower=-0.5, brute_n_alphas=10, brute_n_betas=5):
+    def __init__(
+        self,
+        config_file: Optional[str] = None,
+        grid_coordinates_file: Optional[str] = None,
+        historical_suitability_raster: Optional[str] = None,
+        base_rural_pop_raster: Optional[str] = None,
+        base_urban_pop_raster: Optional[str] = None,
+        projected_population_file: Optional[str] = None,
+        one_dimension_indices_file: Optional[str] = None,
+        output_directory: Optional[str] = None,
+        alpha_urban: Optional[float] = None,
+        beta_urban: Optional[float] = None,
+        alpha_rural: Optional[float] = None,
+        beta_rural: Optional[float] = None,
+        scenario: Optional[str] = None,
+        state_name: Optional[str] = None,
+        historic_base_year: Optional[int] = None,
+        projection_year: Optional[int] = None,
+        rural_pop_proj_n: Optional[float] = None,
+        urban_pop_proj_n: Optional[float] = None,
+        calibration_urban_year_one_raster: Optional[str] = None,
+        calibration_urban_year_two_raster: Optional[str] = None,
+        calibration_rural_year_one_raster: Optional[str] = None,
+        calibration_rural_year_two_raster: Optional[str] = None,
+        kernel_distance_meters: Optional[float] = 100000.0,
+        write_raster: bool = True,
+        write_csv: bool = False,
+        write_array1d: bool = False,
+        write_array2d: bool = False,
+        run_number: Any = "",
+        write_logfile: bool = True,
+        compress_csv: bool = True,
+        output_total: bool = True,
+        write_suitability: bool = False,
+        pass_one_alpha_upper: float = 1.0,
+        pass_one_alpha_lower: float = -1.0,
+        pass_one_beta_upper: float = 1.0,
+        pass_one_beta_lower: float = 0.0,
+        pass_two_alpha_upper: float = 2.0,
+        pass_two_alpha_lower: float = -2.0,
+        pass_two_beta_upper: float = 2.0,
+        pass_two_beta_lower: float = -0.5,
+        brute_n_alphas: int = 10,
+        brute_n_betas: int = 5,
+        legacy_compat: bool = True,
+        pop_min_threshold: Optional[float] = None,
+        optimizer_method: str = "SLSQP",
+    ) -> None:
+        super().__init__(
+            config_file=config_file,
+            grid_coordinates_file=grid_coordinates_file,
+            historical_suitability_raster=historical_suitability_raster,
+            base_rural_pop_raster=base_rural_pop_raster,
+            base_urban_pop_raster=base_urban_pop_raster,
+            projected_population_file=projected_population_file,
+            one_dimension_indices_file=one_dimension_indices_file,
+            output_directory=output_directory,
+            alpha_urban=alpha_urban,
+            beta_urban=beta_urban,
+            alpha_rural=alpha_rural,
+            beta_rural=beta_rural,
+            scenario=scenario,
+            state_name=state_name,
+            historic_base_year=historic_base_year,
+            projection_year=projection_year,
+            rural_pop_proj_n=rural_pop_proj_n,
+            urban_pop_proj_n=urban_pop_proj_n,
+            calibration_urban_year_one_raster=calibration_urban_year_one_raster,
+            calibration_urban_year_two_raster=calibration_urban_year_two_raster,
+            calibration_rural_year_one_raster=calibration_rural_year_one_raster,
+            calibration_rural_year_two_raster=calibration_rural_year_two_raster,
+            kernel_distance_meters=kernel_distance_meters,
+            write_raster=write_raster,
+            write_csv=write_csv,
+            write_array1d=write_array1d,
+            write_array2d=write_array2d,
+            run_number=run_number,
+            write_logfile=write_logfile,
+            compress_csv=compress_csv,
+            output_total=output_total,
+            write_suitability=write_suitability,
+            pass_one_alpha_upper=pass_one_alpha_upper,
+            pass_one_alpha_lower=pass_one_alpha_lower,
+            pass_one_beta_upper=pass_one_beta_upper,
+            pass_one_beta_lower=pass_one_beta_lower,
+            pass_two_alpha_upper=pass_two_alpha_upper,
+            pass_two_alpha_lower=pass_two_alpha_lower,
+            pass_two_beta_upper=pass_two_beta_upper,
+            pass_two_beta_lower=pass_two_beta_lower,
+            brute_n_alphas=brute_n_alphas,
+            brute_n_betas=brute_n_betas,
+            legacy_compat=legacy_compat,
+            pop_min_threshold=pop_min_threshold,
+            optimizer_method=optimizer_method,
+        )
 
-        super(Logger, self).__init__(config_file, grid_coordinates_file, historical_suitability_raster,
-                                     base_rural_pop_raster, base_urban_pop_raster,
-                                     projected_population_file, one_dimension_indices_file, output_directory,
-                                     alpha_urban, beta_urban, alpha_rural, beta_rural, scenario, state_name,
-                                     historic_base_year, projection_year,
-                                     rural_pop_proj_n, urban_pop_proj_n, calibration_urban_year_one_raster,
-                                     calibration_urban_year_two_raster, calibration_rural_year_one_raster,
-                                     calibration_rural_year_two_raster, kernel_distance_meters, write_raster, write_csv,
-                                     write_array1d, write_array2d, run_number, write_logfile, compress_csv,
-                                     output_total, write_suitability,  pass_one_alpha_upper, pass_one_alpha_lower,
-                                     pass_one_beta_upper, pass_one_beta_lower, pass_two_alpha_upper,
-                                     pass_two_alpha_lower, pass_two_beta_upper, pass_two_beta_lower, brute_n_alphas,
-                                     brute_n_betas)
+    def __enter__(self) -> "Model":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close_logger()
 
     @staticmethod
-    def make_dir(pth):
-        """Create dir if not exists."""
+    def make_dir(pth: Optional[str]) -> None:
+        """Create directory if it does not already exist."""
+        if pth is not None and not os.path.exists(pth):
+            os.makedirs(pth, exist_ok=True)
 
-        if not os.path.exists(pth):
-            os.makedirs(pth)
+    def initialize(self) -> None:
+        """Set up output directory, logger, and log active run parameters."""
+        if self.output_directory is None:
+            raise ValueError("`output_directory` must be provided.")
 
-    def  initialize(self):
-        """Setup model."""
-
-        # build output directory first to store logfile and other outputs
         self.make_dir(self.output_directory)
-
-        # initialize logger
         self.initialize_logger()
 
-        logging.info("Start time:  {}".format(time.strftime(self.datetime_format)))
+        log = self.logger
+        log.info("Start time:  %s", time.strftime(self.datetime_format))
+        log.info("Input parameters:")
+        log.info("\tone_dimension_indices_file = %s", self.one_dimension_indices_file)
+        log.info("\tgrid_coordinates_file = %s", self.grid_coordinates_file)
+        log.info("\thistorical_suitability_raster = %s", self.historical_suitability_raster)
+        log.info("\tstate_name = %s", self.state_name)
+        log.info("\tscenario = %s", self.scenario)
+        log.info("\toutput_directory = %s", self.output_directory)
+        log.info("\tkernel_distance_meters = %s", self.kernel_distance_meters)
+        log.info("\tlegacy_compat = %s", self.legacy_compat)
+        log.info("\tpop_min_threshold = %s", self.pop_min_threshold)
 
-        # log run parameters
-        logging.info("Input parameters:")
-        logging.info("\tbase_urban_pop_raster = {}".format(self.base_urban_pop_raster))
-        logging.info("\tbase_rural_pop_raster = {}".format(self.base_rural_pop_raster))
-        logging.info("\tone_dimension_indices_file = {}".format(self.one_dimension_indices_file))
-        logging.info("\tprojection_year = {}".format(self.projection_year))
-        logging.info("\tgrid_coordinates_file = {}".format(self.grid_coordinates_file))
-        logging.info("\thistorical_suitability_raster = {}".format(self.historical_suitability_raster))
-        logging.info("\tstate_name = {}".format(self.state_name))
-        logging.info("\tscenario = {}".format(self.scenario))
-        logging.info("\toutput_directory = {}".format(self.output_directory))
-        logging.info("\tkernel_distance_meters = {}".format(self.kernel_distance_meters))
-        logging.info("\talpha_urban = {}".format(self.alpha_urban))
-        logging.info("\talpha_rural = {}".format(self.alpha_rural))
-        logging.info("\tbeta_urban = {}".format(self.beta_urban))
-        logging.info("\tbeta_rural = {}".format(self.beta_rural))
-
+        if self.base_urban_pop_raster is not None:
+            log.info("\tbase_urban_pop_raster = %s", self.base_urban_pop_raster)
+        if self.base_rural_pop_raster is not None:
+            log.info("\tbase_rural_pop_raster = %s", self.base_rural_pop_raster)
+        if self.projection_year is not None:
+            log.info("\tprojection_year = %s", self.projection_year)
+        if self.alpha_urban is not None:
+            log.info("\talpha_urban = %s", self.alpha_urban)
+        if self.alpha_rural is not None:
+            log.info("\talpha_rural = %s", self.alpha_rural)
+        if self.beta_urban is not None:
+            log.info("\tbeta_urban = %s", self.beta_urban)
+        if self.beta_rural is not None:
+            log.info("\tbeta_rural = %s", self.beta_rural)
         if self.projected_population_file is not None:
-            logging.info("\tprojected_population_file = {}".format(self.projected_population_file))
-
+            log.info("\tprojected_population_file = %s", self.projected_population_file)
         if self.urban_pop_proj_n is not None:
-            logging.info("\turban_pop_proj_n = {}".format(self.urban_pop_proj_n))
-
+            log.info("\turban_pop_proj_n = %s", self.urban_pop_proj_n)
         if self.rural_pop_proj_n is not None:
-            logging.info("\trural_pop_proj_n = {}".format(self.rural_pop_proj_n))
+            log.info("\trural_pop_proj_n = %s", self.rural_pop_proj_n)
+        if self.run_number != "":
+            log.info("\trun_number = %s", self.run_number)
 
-        if self.run_number != '':
-            logging.info("\trun_number = {}".format(self.run_number))
+    def _validate_calibration_inputs(self) -> None:
+        required = {
+            "calibration_urban_year_one_raster": self.calibration_urban_year_one_raster,
+            "calibration_urban_year_two_raster": self.calibration_urban_year_two_raster,
+            "calibration_rural_year_one_raster": self.calibration_rural_year_one_raster,
+            "calibration_rural_year_two_raster": self.calibration_rural_year_two_raster,
+            "one_dimension_indices_file": self._one_dimension_indices_file,
+        }
+        missing = [k for k, v in required.items() if v is None]
+        if missing:
+            raise ValueError(
+                f"Calibration requires the following arguments: {', '.join(missing)}"
+            )
 
-    def calibrate(self):
-        """Run the model."""
+    def _validate_downscale_inputs(self) -> None:
+        required = {
+            "base_urban_pop_raster": self.base_urban_pop_raster,
+            "base_rural_pop_raster": self.base_rural_pop_raster,
+            "one_dimension_indices_file": self._one_dimension_indices_file,
+            "projection_year": self.projection_year,
+            "alpha_urban": self.alpha_urban,
+            "beta_urban": self.beta_urban,
+            "alpha_rural": self.alpha_rural,
+            "beta_rural": self.beta_rural,
+        }
+        missing = [k for k, v in required.items() if v is None]
+        if missing:
+            raise ValueError(
+                f"Downscaling requires the following arguments: {', '.join(missing)}"
+            )
+        if self.df_projected is None and (
+            self.urban_pop_proj_n is None or self.rural_pop_proj_n is None
+        ):
+            raise ValueError(
+                "Provide either `projected_population_file` or both "
+                "`urban_pop_proj_n` and `rural_pop_proj_n`."
+            )
 
-        # initialize model
+    def calibrate(self) -> Tuple[float, float, float, float]:
+        """Calibrate urban/rural alpha and beta parameters and return them.
+
+        Returns
+        -------
+        (alpha_urban, alpha_rural, beta_urban, beta_rural)
+        """
+        self._validate_calibration_inputs()
         self.initialize()
-
-        # start time
         tc = time.time()
+        try:
+            self.logger.info("Starting calibration.")
+            result = calib.calibration(self)
+            self.logger.info(
+                "Calibration completed in %.4f minutes.", (time.time() - tc) / 60.0
+            )
+            return result
+        finally:
+            self.close()
 
-        logging.info("Starting calibration.")
-
-        # run calibration
-        calib.calibration(self)
-
-        # run time for calibration
-        logging.info("Calibration completed in {} minutes.".format((time.time() - tc) / 60))
-
-        self.close()
-
-    def downscale(self):
-        """Downscale rural and urban projection for all input years"""
-
-        # initialize model
+    def downscale(self) -> None:
+        """Downscale urban and rural population projections for the target year."""
+        self._validate_downscale_inputs()
         self.initialize()
-
-        # start time
         td = time.time()
+        try:
+            self.logger.info("Starting downscaling.")
+            ProcessStep(self)
+            self.logger.info(
+                "Downscaling completed in %.4f minutes.", (time.time() - td) / 60.0
+            )
+        finally:
+            self.close()
 
-        logging.info("Starting downscaling.")
-
-        # process projected year
-        ProcessStep(self)
-
-        logging.info("Downscaling completed in {} minutes.".format((time.time() - td) / 60))
-
-        # clean logger
-        self.close()
-
-    def close(self):
-        """End model run and close log files"""
-
-        logging.info("End time:  {}".format(time.strftime("%Y-%m-%d %H:%M:%S")))
-
-        # Remove logging handlers
+    def close(self) -> None:
+        """End model run and detach/close owned log handlers."""
+        self.logger.info("End time:  %s", time.strftime("%Y-%m-%d %H:%M:%S"))
         self.close_logger()

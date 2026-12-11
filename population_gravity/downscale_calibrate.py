@@ -1,15 +1,17 @@
 """
-Population calibration function for the population_gravity model
+Population calibration function for the population_gravity model.
 
 @author   Hamid Zoraghein, Chris R. Vernon
 @email:   hzoraghein@popcouncil.org, chris.vernon@pnnl.gov
 
 License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
-
 """
 
-import os
+from __future__ import annotations
+
 import logging
+import os
+from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -18,129 +20,206 @@ import scipy.optimize
 import population_gravity.downscale_utilities as utils
 
 
-def build_iterator(obj_x, obj_y):
-    """Build a cross-tabulated iterator"""
-    l = []
-    for x in obj_x:
-        for y in obj_y:
-            l.append((x, y))
-
-    return l
+def build_iterator(obj_x: Sequence[float], obj_y: Sequence[float]) -> List[Tuple[float, float]]:
+    """Build a Cartesian-product list of ``(alpha, beta)`` candidate pairs."""
+    return [(float(x), float(y)) for x in obj_x for y in obj_y]
 
 
-def final_optimization(df, params, parameters_dict, bounds, setting):
-    """
-    TODO: Fill in docs
+def final_optimization(
+    df: pd.DataFrame,
+    params: Tuple[Any, ...],
+    parameters_dict: Dict[str, np.ndarray],
+    bounds: Tuple[Tuple[float, float], Tuple[float, float]],
+    setting: str,
+    optimizer_method: str = "SLSQP",
+    logger: logging.Logger | None = None,
+    grid_shape: Tuple[int, int] | None = None,
+    regular_kernel: Tuple[np.ndarray, np.ndarray, int, int] | None = None,
+    legacy_compat: bool = True,
+    pop_min_threshold: float = 0.0,
+) -> Dict[str, np.ndarray]:
+    """Run pass-two bounded numerical optimization starting from the best pass-one grid point."""
+    log = logger or logging.getLogger("population_gravity")
 
-    """
-    # use the point with the minimum value as an initial guess for the second optimizer
-    (a0, b0) = df.loc[df["estimate"].idxmin(), ["a", "b"]]
+    best_row = df.loc[df["estimate"].idxmin()]
+    x0 = (float(best_row["a"]), float(best_row["b"]))
 
-    # final optimization
-    parameters = scipy.optimize.minimize(utils.pop_min_function, x0=(a0, b0), args=params, method="SLSQP",
-                                         tol=0.001, options={"disp": True, 'eps': 0.01, 'ftol': 0.01},
-                                         bounds=bounds)
+    arr_1st, arr_2nd, arr_tot_1st, mask_arr, dist_matrix, within_indices = params
 
-    logging.info("\tOptimization Outcomes for {}: {}, {}".format(setting, parameters["x"], parameters["fun"]))
+    def _objective(z: np.ndarray) -> float:
+        return utils.pop_min_function(
+            z,
+            arr_1st,
+            arr_2nd,
+            arr_tot_1st,
+            mask_arr,
+            dist_matrix,
+            within_indices,
+            grid_shape=grid_shape,
+            regular_kernel=regular_kernel,
+            legacy_compat=legacy_compat,
+            pop_min_threshold=pop_min_threshold,
+        )
 
-    parameters_dict[setting] = parameters["x"]
+    method = optimizer_method.strip()
+    if method.upper() == "SLSQP":
+        options: Dict[str, Any] = {"disp": False, "eps": 0.01, "ftol": 0.01}
+        result = scipy.optimize.minimize(
+            _objective,
+            x0=x0,
+            method="SLSQP",
+            options=options,
+            bounds=bounds,
+        )
+    else:
+        result = scipy.optimize.minimize(
+            _objective,
+            x0=x0,
+            method=method,
+            bounds=bounds,
+        )
 
+    log.info(
+        "\tOptimization Outcomes for %s (%s): x=%s, fun=%s, success=%s",
+        setting,
+        method,
+        result.x,
+        result.fun,
+        result.success,
+    )
+
+    parameters_dict[setting] = np.asarray(result.x, dtype=np.float64)
     return parameters_dict
 
 
-def calibration(cfg):
-    """Calibrate alpha and beta parameters for the gravity model for a target state.
+def calibration(cfg: Any) -> Tuple[float, float, float, float]:
+    """Calibrate urban and rural ``(alpha, beta)`` gravity parameters for a target state.
 
-    :param cfg:                             Configuration object
+    Uses the analytic regular-grid kernel and hybrid 2D FFT engine (sanitizing
+    negative nodata values to 0.0 and keeping pass-one grid points in float64).
 
-    :returns:                               [0] alpha_urban
-                                            [1] alpha_rural
-                                            [2] beta_urban
-                                            [3] beta_rural
-
+    Returns
+    -------
+    (alpha_urban, alpha_rural, beta_urban, beta_rural)
     """
+    log = getattr(cfg, "logger", logging.getLogger("population_gravity"))
+    legacy_compat = bool(getattr(cfg, "legacy_compat", True))
+    pop_min_threshold = float(getattr(cfg, "pop_min_threshold", 0.0))
+    optimizer_method = str(getattr(cfg, "optimizer_method", "SLSQP"))
 
-    # A csv file to write the parameters into
-    out_cal = os.path.join(cfg.output_directory, '{}_{}_cablibration_parameters.csv'.format(cfg.state_name, cfg.scenario))
+    out_cal = os.path.join(
+        cfg.output_directory,
+        f"{cfg.state_name}_{cfg.scenario}_calibration_parameters.csv",
+    )
 
-    # Dictionary storing initial urban and rural population grids
-    all_rasters = {'rural': [cfg.calibration_rural_year_one_raster, cfg.calibration_rural_year_two_raster],
-                   'urban': [cfg.calibration_urban_year_one_raster, cfg.calibration_urban_year_two_raster]}
+    # Read and sanitize negative nodata to 0.0 before summing total population
+    def _read_clean(path: str) -> np.ndarray:
+        arr = utils.raster_to_array(path)
+        return np.where(arr < 0.0, 0.0, arr)
 
-    # dictionary storing urban and rural calibration parameters
-    parameters_dict = {}
+    arr_pop_rur_1st_2d = _read_clean(cfg.calibration_rural_year_one_raster)
+    arr_pop_rur_2nd_2d = _read_clean(cfg.calibration_rural_year_two_raster)
+    arr_pop_urb_1st_2d = _read_clean(cfg.calibration_urban_year_one_raster)
+    arr_pop_urb_2nd_2d = _read_clean(cfg.calibration_urban_year_two_raster)
 
-    # Create an array containing total population values in the first historical year
-    arr_pop_rur_1st = utils.raster_to_array(cfg.calibration_rural_year_one_raster).flatten()
-    arr_pop_rur_2nd = utils.raster_to_array(cfg.calibration_rural_year_two_raster).flatten()
-    arr_pop_urb_1st = utils.raster_to_array(cfg.calibration_urban_year_one_raster).flatten()
-
-    arr_pop_urb_2nd_2D = utils.raster_to_array(cfg.calibration_urban_year_two_raster)
-    arr_pop_urb_2nd = arr_pop_urb_2nd_2D.flatten()
-
+    grid_shape = arr_pop_urb_2nd_2d.shape
+    arr_pop_rur_1st = arr_pop_rur_1st_2d.flatten()
+    arr_pop_rur_2nd = arr_pop_rur_2nd_2d.flatten()
+    arr_pop_urb_1st = arr_pop_urb_1st_2d.flatten()
+    arr_pop_urb_2nd = arr_pop_urb_2nd_2d.flatten()
     arr_pop_tot_1st = arr_pop_rur_1st + arr_pop_urb_1st
 
-    # All indices
-    df_all_indices = utils.all_index_retriever(arr_pop_urb_2nd_2D, ["row", "column"])
+    raster_res = getattr(cfg, "raster_res", None)
+    if raster_res is None:
+        t = cfg.template_raster[4]["transform"]
+        raster_res = (abs(t.a), abs(t.e))
+    regular_kernel = utils.build_regular_grid_kernel(
+        raster_res, cfg.kernel_distance_meters
+    )
 
-    dist_matrix = utils.dist_matrix_calculator(cfg.one_dimension_indices[0], cfg.kernel_distance_meters, df_all_indices,
-                                               cfg.grid_coordinates_array)
-
-    # initial alpha values
-    a_lower = cfg.pass_one_alpha_lower
-    a_upper = cfg.pass_one_alpha_upper
-
-    # initial beta values
-    b_lower = cfg.pass_one_beta_lower
-    b_upper = cfg.pass_one_beta_upper
-
-    # parameters to be used in optimization evenly distributed from lower to upper bound
-    a_list = np.linspace(a_lower, a_upper, cfg.brute_n_alphas)
-    b_list = np.linspace(b_lower, b_upper, cfg.brute_n_betas)
+    a_list = np.linspace(
+        cfg.pass_one_alpha_lower, cfg.pass_one_alpha_upper, cfg.brute_n_alphas
+    )
+    b_list = np.linspace(
+        cfg.pass_one_beta_lower, cfg.pass_one_beta_upper, cfg.brute_n_betas
+    )
     ab_iter = build_iterator(a_list, b_list)
 
-    # Parameter calculation for rural and urban
-    for setting in all_rasters.keys():  # this is a dictionary of lists
+    within_indices = cfg.one_dimension_indices
+    widx_arr = np.asarray(within_indices, dtype=np.int64)
+    suit_mask = cfg.historical_suitability_array
+    bounds = (
+        (cfg.pass_two_alpha_lower, cfg.pass_two_alpha_upper),
+        (cfg.pass_two_beta_lower, cfg.pass_two_beta_upper),
+    )
 
-        logging.info("Processing: {}".format(setting))
+    parameters_dict: Dict[str, np.ndarray] = {}
 
-        if setting == 'urban':
-            arr_1st = arr_pop_urb_1st
-            arr_2nd = arr_pop_urb_2nd
+    for setting in ("rural", "urban"):
+        log.info("Processing calibration for: %s", setting)
+
+        if setting == "urban":
+            arr_1st, arr_2nd = arr_pop_urb_1st, arr_pop_urb_2nd
         else:
-            arr_1st = arr_pop_rur_1st
-            arr_2nd = arr_pop_rur_2nd
+            arr_1st, arr_2nd = arr_pop_rur_1st, arr_pop_rur_2nd
 
-        params = (setting, arr_1st, arr_2nd, arr_pop_tot_1st, cfg.historical_suitability_array, dist_matrix,
-                  cfg.one_dimension_indices)
+        # Handle zero-population settings cleanly (e.g., District of Columbia rural)
+        if float(arr_1st[widx_arr].sum()) == 0.0 and float(arr_2nd[widx_arr].sum()) == 0.0:
+            log.info("\tSkipping %s optimization (zero population in both years); setting (0.0, 0.0).", setting)
+            parameters_dict[setting] = np.array([0.0, 0.0], dtype=np.float64)
+            continue
 
-        # initialize the data frame that will hold values of the brute force
-        fst_results = pd.DataFrame(data={"a": np.repeat(a_list, cfg.brute_n_betas).astype(np.float32),
-                                         "b": np.tile(b_list, cfg.brute_n_alphas).astype(np.float32),
-                                         "estimate": np.full((cfg.brute_n_alphas * cfg.brute_n_betas), np.nan, dtype=np.float64)
-                                         })
+        fst_results = pd.DataFrame(
+            {
+                "a": np.repeat(a_list, cfg.brute_n_betas).astype(np.float64),
+                "b": np.tile(b_list, cfg.brute_n_alphas).astype(np.float64),
+                "estimate": np.full(
+                    cfg.brute_n_alphas * cfg.brute_n_betas, np.nan, dtype=np.float64
+                ),
+            }
+        )
 
-        # run brute force to calculate optimization per grid point
         for index, a_b in enumerate(ab_iter):
+            estimate = utils.pop_min_function(
+                a_b,
+                arr_1st,
+                arr_2nd,
+                arr_pop_tot_1st,
+                suit_mask,
+                None,
+                within_indices,
+                grid_shape=grid_shape,
+                regular_kernel=regular_kernel,
+                legacy_compat=legacy_compat,
+                pop_min_threshold=pop_min_threshold,
+            )
+            fst_results.at[index, "estimate"] = estimate
 
-            estimate = utils.pop_min_function(a_b, arr_1st, arr_2nd, arr_pop_tot_1st, cfg.historical_suitability_array,
-                                              dist_matrix, cfg.one_dimension_indices)
+        params = (arr_1st, arr_2nd, arr_pop_tot_1st, suit_mask, None, within_indices)
+        parameters_dict = final_optimization(
+            fst_results,
+            params,
+            parameters_dict,
+            bounds,
+            setting,
+            optimizer_method=optimizer_method,
+            logger=log,
+            grid_shape=grid_shape,
+            regular_kernel=regular_kernel,
+            legacy_compat=legacy_compat,
+            pop_min_threshold=pop_min_threshold,
+        )
 
-            fst_results.loc[(fst_results["a"] == a_b[0]) & (fst_results["b"] == a_b[1]), "estimate"] = estimate
+    alpha_urban = float(parameters_dict["urban"][0])
+    beta_urban = float(parameters_dict["urban"][1])
+    alpha_rural = float(parameters_dict["rural"][0])
+    beta_rural = float(parameters_dict["rural"][1])
 
-        bounds = ((cfg.pass_two_alpha_lower, cfg.pass_two_alpha_upper), (cfg.pass_two_beta_lower, cfg.pass_two_beta_upper))
-        parameters_dict = final_optimization(fst_results, params[1:], parameters_dict, bounds, setting)
-
-    # write the parameters to the designated csv file
-    logging.info("\tWriting parameterization file:  {}".format(out_cal))
-
-    alpha_urban = parameters_dict["urban"][0]
-    alpha_rural = parameters_dict["rural"][0]
-    beta_urban = parameters_dict["urban"][1]
-    beta_rural = parameters_dict["rural"][1]
-
-    with open(out_cal, 'w') as out_csv:
+    log.info("\tWriting parameterization file:  %s", out_cal)
+    with open(out_cal, "w", encoding="utf-8") as out_csv:
         out_csv.write("Region,SSP,Alpha_Rural,Beta_Rural,Alpha_Urban,Beta_Urban\n")
-        out_csv.write('{},{},{},{},{},{}\n'.format(cfg.state_name, cfg.scenario, alpha_rural, beta_rural, alpha_urban, beta_urban))
+        out_csv.write(
+            f"{cfg.state_name},{cfg.scenario},{alpha_rural},{beta_rural},{alpha_urban},{beta_urban}\n"
+        )
 
     return alpha_urban, alpha_rural, beta_urban, beta_rural
