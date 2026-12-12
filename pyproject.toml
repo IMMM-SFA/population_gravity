@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "population_gravity"
 version = "1.2.0"
 description = "A model to downscale state-level urban and rural populations to a 1 km grid"
 readme = "README.md"
-license = {text = "BSD-2-Clause"}
+license = "BSD-2-Clause"
 requires-python = ">=3.10"
 authors = [
     {name = "Hamidreza Zoraghein", email = "hzoraghein@popcouncil.org"},

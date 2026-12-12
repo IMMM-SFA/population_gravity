@@ -230,9 +230,11 @@ class TestProjectedOutputs(unittest.TestCase):
                 run_rural_2020 = ds_r.read(1)
                 run_total_2020 = ds_t.read(1)
 
-        np.testing.assert_array_almost_equal(self.COMP_URBAN_2020, run_urban_2020, decimal=4)
-        np.testing.assert_array_almost_equal(self.COMP_RURAL_2020, run_rural_2020, decimal=4)
-        np.testing.assert_array_almost_equal(self.COMP_TOTAL_2020, run_total_2020, decimal=4)
+        # Float32 rasters have ~1.19e-7 machine epsilon (~4.88e-4 ULP at pop=5,317);
+        # rtol=1e-6 with atol=1e-4 checks 6 significant digits across NumPy 1.x/2.x & CPUs.
+        np.testing.assert_allclose(run_urban_2020, self.COMP_URBAN_2020, rtol=1e-6, atol=1e-4)
+        np.testing.assert_allclose(run_rural_2020, self.COMP_RURAL_2020, rtol=1e-6, atol=1e-4)
+        np.testing.assert_allclose(run_total_2020, self.COMP_TOTAL_2020, rtol=1e-6, atol=1e-4)
 
 
 if __name__ == "__main__":

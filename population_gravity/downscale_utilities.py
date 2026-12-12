@@ -31,12 +31,20 @@ def get_raster_with_metadata(source_raster: str) -> Tuple[rasterio.DatasetReader
     return raster_obj, raster_obj.meta.copy()
 
 
+def _sanitize_gtiff_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a copy of a rasterio profile without invalid untiled GTiff options."""
+    cleaned = profile.copy()
+    if not cleaned.get("tiled", False):
+        cleaned.pop("blockxsize", None)
+    return cleaned
+
+
 def _open_managed_memory_dataset(
     array: np.ndarray, profile: Dict[str, Any], band: int = 1
 ) -> rasterio.io.DatasetWriter:
     """Write ``array`` to a rasterio ``MemoryFile`` whose lifetime tracks the dataset."""
     memfile = MemoryFile()
-    dataset = memfile.open(**profile)
+    dataset = memfile.open(**_sanitize_gtiff_profile(profile))
     if array.ndim == 2:
         dataset.write_band(band, array)
     else:
@@ -157,7 +165,9 @@ def array_to_raster(
     array = _populate_flat_output(
         template_raster_object, input_array, within_indices, legacy_compat=legacy_compat
     )
-    with rasterio.open(output_raster, "w", **template_raster_object[4]) as dst:
+    with rasterio.open(
+        output_raster, "w", **_sanitize_gtiff_profile(template_raster_object[4])
+    ) as dst:
         dst.write(array, 1)
 
 
@@ -224,7 +234,7 @@ def join_coords_to_value(
     df_values["key"] = df_values.index
 
     df_join = pd.merge(left=df_coords, right=df_values, how="left", on="key")
-    df_join.drop(columns=["key"], inplace=True)
+    df_join = df_join.drop(columns=["key"])
 
     if out_csv is not None:
         df_join.to_csv(out_csv, index=False)
@@ -350,13 +360,18 @@ def compute_suitability_2d(
             pa_2d = np.where(tot_clean > 0.0, 1.0, 0.0)
     else:
         if legacy_compat:
-            # Preserve exact float32 overflow-to-inf-to-zero behavior of legacy code
+            # Evaluate power in float64 then cast to float32 to preserve exact legacy
+            # float32 overflow-to-inf-to-zero behavior deterministically across NumPy 1.x/2.x
             tot_f32 = tot_clean.astype(np.float32, copy=False)
-            pop_tmp = np.where(tot_f32 == 0.0, np.nan, tot_f32)
-            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                pa_f32 = np.power(pop_tmp, alpha)
-            pa_f32 = np.where(np.isnan(pa_f32) | np.isinf(pa_f32), 0.0, pa_f32)
-            pa_2d = pa_f32.astype(np.float64)
+            active = tot_f32 > 0.0
+            pa_2d = np.zeros((h, w), dtype=np.float64)
+            if np.any(active):
+                with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                    vals_f32 = np.power(
+                        tot_f32[active].astype(np.float64), float(alpha)
+                    ).astype(np.float32)
+                vals_f32 = np.where(np.isfinite(vals_f32), vals_f32, np.float32(0.0))
+                pa_2d[active] = vals_f32.astype(np.float64)
         else:
             tot_f64 = tot_clean.astype(np.float64, copy=False)
             if alpha < 0.0 and pop_min_threshold > 0.0:

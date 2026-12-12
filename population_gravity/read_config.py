@@ -402,8 +402,7 @@ class ReadConfig:
     def get_grid_coordinates_array(self) -> np.ndarray:
         """Load grid coordinates CSV sorted by FID into an ``(N, 3)`` NumPy array."""
         df = pd.read_csv(self.grid_coordinates_file)
-        df.sort_values("FID", inplace=True)
-        df.set_index("FID", drop=False, inplace=True)
+        df = df.sort_values("FID").set_index("FID", drop=False)
         df.index.name = None
         df = df[["XCoord", "YCoord", "FID"]].copy()
         return df.values
@@ -444,6 +443,8 @@ class ReadConfig:
         if self._template_raster_cache is None:
             with rasterio.open(self.historical_suitability_raster) as src_raster:
                 profile = src_raster.profile.copy()
+                if not profile.get("tiled", False):
+                    profile.pop("blockxsize", None)
                 array2d = src_raster.read(1)
                 row_count, col_count = array2d.shape
                 array1d = array2d.flatten()
