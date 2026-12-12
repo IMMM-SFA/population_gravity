@@ -1,193 +1,99 @@
-import numpy as np
+"""Example runner demonstrating single-step downscaling with population_gravity."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+
 from population_gravity import Model
 
 
-class TestProjectedOutputs:
-    """Test configuration integrity."""
+def run_state_step(
+    root_dir: str,
+    state_name: str,
+    scenario: str,
+    hist_year: int,
+    projection_year: int,
+    alpha_urban: float,
+    alpha_rural: float,
+    beta_urban: float,
+    beta_rural: float,
+    output_dir: str,
+    kernel_distance_meters: float = 100000.0,
+    urban_pop_n: Optional[float] = None,
+    rural_pop_n: Optional[float] = None,
+    legacy_compat: bool = True,
+) -> None:
+    """Run a single downscaling step for ``state_name``."""
+    input_dir = Path(root_dir) / state_name / "inputs"
+    prefix = (
+        state_name
+        if (input_dir / f"{state_name}_within_indices.txt").is_file()
+        else state_name.replace("_", " ")
+    )
 
-    def __init__(self, au, ar, bu, br, kd, rid, state_name, ssp, root_dir, hist_year, start_year, end_year,
-                 urban_pop_n=None, rural_pop_n=None):
+    if hist_year <= 2010:
+        hist_rural = input_dir / f"{prefix}_rural_{hist_year}_1km.tif"
+        hist_urban = input_dir / f"{prefix}_urban_{hist_year}_1km.tif"
+    else:
+        hist_rural = input_dir / f"{prefix}_{scenario.upper()}_rural_{hist_year}_1km.tif"
+        hist_urban = input_dir / f"{prefix}_{scenario.upper()}_urban_{hist_year}_1km.tif"
 
-        self.au = au
-        self.ar = ar
-        self.bu = bu
-        self.br = br
-        self.kd = kd
-        self.rid = rid
-        self.hist_year = hist_year
-        self.start_year = start_year
-        self.end_year = end_year
-        self.urban_pop_n = urban_pop_n
-        self.rural_pop_n = rural_pop_n
-
-        if hist_year <= 2010:
-            self.HIST_RURAL_RASTER = f'{root_dir}/inputs/{state_name}_rural_{self.hist_year}_1km.tif'
-            self.HIST_URBAN_RASTER = f'{root_dir}/inputs/{state_name}_urban_{self.hist_year}_1km.tif'
-
-        else:
-            self.HIST_RURAL_RASTER = f'{root_dir}/inputs/{state_name}_{ssp}_rural_{self.hist_year}_1km.tif'
-            self.HIST_URBAN_RASTER = f'{root_dir}/inputs/{state_name}_{ssp}_urban_{self.hist_year}_1km.tif'
-
-        self.HIST_SUITABILITY = f'{root_dir}/inputs/{state_name}_mask_short_term.tif'
-        self.GRID_COORD_FILE = f'{root_dir}/inputs/{state_name}_coordinates.csv'
-        self.PROJ_POP_FILE = f'{root_dir}/inputs/{state_name}_{ssp}_popproj.csv'
-
-        self.ONE_D_IND_FILE = f'{root_dir}/inputs/{state_name}_within_indices.txt'
-        self.OUTPUT_DIRECTORY = f'{root_dir}/outputs'
-
-        self.SCENARIO = ssp
-        self.STATE_NAME = state_name
-
-    def run_array1d_outputs(self):
-        """Test for 1D array outputs."""
-
-        run = Model(grid_coordinates_file=self.GRID_COORD_FILE,
-                    base_rural_pop_raster=self.HIST_RURAL_RASTER,
-                    base_urban_pop_raster=self.HIST_URBAN_RASTER,
-                    historical_suitability_raster=self.HIST_SUITABILITY,
-                    projected_population_file=self.PROJ_POP_FILE,
-                    urban_pop_proj_n=self.urban_pop_n,
-                    rural_pop_proj_n=self.rural_pop_n,
-                    one_dimension_indices_file=self.ONE_D_IND_FILE,
-                    output_directory=self.OUTPUT_DIRECTORY,
-                    alpha_urban=self.au,
-                    alpha_rural=self.ar,
-                    beta_urban=self.bu,
-                    beta_rural=self.br,
-                    kernel_distance_meters=self.kd,
-                    scenario=self.SCENARIO,
-                    state_name=self.STATE_NAME,
-                    historic_base_year=self.hist_year,
-                    projection_year=self.start_year,
-                    projection_end_year=self.end_year,
-                    time_step=10,
-                    write_raster=True,
-                    write_array1d=True,
-                    write_array2d=False,
-                    write_csv=False,
-                    write_suitability=False,
-                    write_logfile=False,
-                    run_number=self.rid,
-                    output_total=False)
-
-        run.downscale()
+    run = Model(
+        grid_coordinates_file=str(input_dir / f"{prefix}_coordinates.csv"),
+        base_rural_pop_raster=str(hist_rural),
+        base_urban_pop_raster=str(hist_urban),
+        historical_suitability_raster=str(input_dir / f"{prefix}_mask_short_term.tif"),
+        projected_population_file=str(input_dir / f"{prefix}_{scenario.upper()}_popproj.csv"),
+        urban_pop_proj_n=urban_pop_n,
+        rural_pop_proj_n=rural_pop_n,
+        one_dimension_indices_file=str(input_dir / f"{prefix}_within_indices.txt"),
+        output_directory=output_dir,
+        alpha_urban=alpha_urban,
+        alpha_rural=alpha_rural,
+        beta_urban=beta_urban,
+        beta_rural=beta_rural,
+        kernel_distance_meters=kernel_distance_meters,
+        scenario=scenario,
+        state_name=state_name,
+        historic_base_year=hist_year,
+        projection_year=projection_year,
+        write_raster=True,
+        write_array1d=False,
+        write_array2d=False,
+        write_csv=False,
+        write_suitability=False,
+        write_logfile=False,
+        output_total=True,
+        legacy_compat=legacy_compat,
+    )
+    run.downscale()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
+    data_root = os.environ.get(
+        "POPGRAV_DATA_DIR",
+        "/Users/d3y010/projects/population/zoraghein-oneill_population_gravity_inputs_outputs",
+    )
+    state = "vermont"
+    ssp = "SSP3"
+    params_df = pd.read_csv(
+        Path(data_root) / state / "inputs" / f"{state}_{ssp}_params.csv"
+    )
+    row_2020 = params_df.loc[params_df["Year"] == 2020].iloc[0]
 
-    import os
-    import pandas as pd
-
-    ssp = 'ssp2'
-    root_dir = '/Users/d3y010/projects/population/california'
-    # root_dir = '/Users/d3y010/projects/population/zoraghein-oneill_population_gravity_inputs_outputs'
-    # root_dir = '/Users/d3y010/Desktop/staging'
-    input_dir = os.path.join(root_dir, 'inputs')
-    # input_dir = root_dir
-
-    historic_year = 2000
-    start_year = 2010
-    end_year = 2010
-
-    # use existing params from publication?
-    use_params = False
-
-    # number of samples if running batch
-    n_samples = 1000
-
-    # run id
-    run_id = ''
-
-    # run array
-    run_array = range(0, n_samples)
-
-    # get a list of all states
-    # neighbors_file = '/Users/d3y010/repos/github/population_gravity/population_gravity/data/neighboring_states_150km.csv'
-    # ndf = pd.read_csv(neighbors_file)
-    # state_list = ndf['target_state'].unique().tolist()
-
-    # already ran
-    # ran_states = [i.split('_1km')[0] for i in os.listdir(os.path.join(root_dir, 'outputs')) if '_1km_ssp2_urban_' in i]
-    # state_list = [i for i in state_list if i not in ran_states]
-
-    state_list = ['california']
-
-    # MANUAL OVERIDE OF POPULATION PROJECTION VALUES; SET TO None if using file
-    # urban_pop_n = None
-    # rural_pop_n = None
-    urban_pop_n = 35221640
-    rural_pop_n = 1872743
-
-    for state_name in state_list:
-        print(f"Processing:  {state_name}")
-
-        # root_dir = f'/Users/d3y010/projects/population/zoraghein-oneill_population_gravity_inputs_outputs/{state_name}'
-        # input_dir = os.path.join(root_dir, 'inputs')
-
-        if use_params:
-
-            # pdf = pd.read_csv(os.path.join(input_dir, f"{state_name}_{ssp}_params.csv"))
-            pdf = pd.read_csv(f'/Users/d3y010/Desktop/validation_params/{state_name}_ssp2_params_{historic_year}to{start_year}.csv')
-
-            alpha_urban = pdf['Alpha_Urban'].values[0]
-            alpha_rural = pdf['Alpha_Rural'].values[0]
-            beta_urban = pdf['Beta_Urban'].values[0]
-            beta_rural = pdf['Beta_Rural'].values[0]
-            kernel_distance_meters = 100000
-
-            pop = TestProjectedOutputs(au=alpha_urban,
-                                       ar=alpha_rural,
-                                       bu=beta_urban,
-                                       br=beta_rural,
-                                       kd=kernel_distance_meters,
-                                       rid=run_id,
-                                       state_name=state_name,
-                                       ssp=ssp,
-                                       root_dir=root_dir,
-                                       hist_year=historic_year,
-                                       start_year=start_year,
-                                       end_year=end_year,
-                                       urban_pop_n=urban_pop_n,
-                                       rural_pop_n=rural_pop_n)
-
-            pop.run_array1d_outputs()
-
-        else:
-
-            params_arr = os.path.join(root_dir, 'outputs', 'lhs', f"lhs_{n_samples}_sample.npy")
-            arr_params = np.load(params_arr)
-
-            df_params = pd.DataFrame({'alpha_urban': arr_params[:, 0],
-                                      'alpha_rural': arr_params[:, 1],
-                                      'beta_urban': arr_params[:, 2],
-                                      'beta_rural': arr_params[:, 3],
-                                      'kernel_distance_meters': arr_params[:, 4]})
-
-            df_params['n'] = df_params.index
-
-            for run_id in range(n_samples):
-
-                x = df_params.loc[df_params['n'] == run_id]
-
-                alpha_urban = x['alpha_urban'].values[0]
-                alpha_rural = x['alpha_rural'].values[0]
-                beta_urban = x['beta_urban'].values[0]
-                beta_rural = x['beta_rural'].values[0]
-                kernel_distance_meters = x['kernel_distance_meters'].values[0]
-
-                pop = TestProjectedOutputs(au=alpha_urban,
-                                           ar=alpha_rural,
-                                           bu=beta_urban,
-                                           br=beta_rural,
-                                           kd=kernel_distance_meters,
-                                           rid=run_id,
-                                           state_name=state_name,
-                                           ssp=ssp,
-                                           root_dir=root_dir,
-                                           hist_year=historic_year,
-                                           start_year=start_year,
-                                           end_year=end_year,
-                                           urban_pop_n=urban_pop_n,
-                                           rural_pop_n=rural_pop_n)
-
-                pop.run_array1d_outputs()
+    run_state_step(
+        root_dir=data_root,
+        state_name=state,
+        scenario=ssp,
+        hist_year=2010,
+        projection_year=2020,
+        alpha_urban=float(row_2020["Alpha_Urban"]),
+        alpha_rural=float(row_2020["Alpha_Rural"]),
+        beta_urban=float(row_2020["Beta_Urban"]),
+        beta_rural=float(row_2020["Beta_Rural"]),
+        output_dir=os.path.join(os.getcwd(), "example_outputs"),
+    )

@@ -112,3 +112,6 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+
+# benchmark generated runs (keep benchmarks/baselines/ tracked)
+benchmarks/runs/

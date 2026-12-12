@@ -1,0 +1,834 @@
+{
+  "timestamp_utc": "2026-12-11T22:30:19.317590+00:00",
+  "python_version": "3.11.7",
+  "env_and_packaging": {
+    "existing_unittests": {
+      "returncode": 0,
+      "passed": true,
+      "seconds": 7.649,
+      "summary_line": "/Users/d3y010/.pyenv/versions/py3.11.7_pop/lib/python3.11/site-packages/multiprocess/pool.py:268: ResourceWarning: unclosed running multiprocessing pool <multiprocess.pool.Pool state=RUN pool_size=16>",
+      "warning_count": 3,
+      "sample_warnings": [
+        "/Users/d3y010/repos/github/population_gravity/population_gravity/downscale_calibrate.py:15: DeprecationWarning: ",
+        "/Users/d3y010/.pyenv/versions/3.11.7/lib/python3.11/tempfile.py:895: ResourceWarning: Implicitly cleaning up <TemporaryDirectory '/var/folders/8c/787g_pzs7wq7hljnnx3prdzr0000gn/T/tmpnmv3loez'>",
+        "/Users/d3y010/.pyenv/versions/py3.11.7_pop/lib/python3.11/site-packages/multiprocess/pool.py:268: ResourceWarning: unclosed running multiprocessing pool <multiprocess.pool.Pool state=RUN pool_size=16>"
+      ]
+    },
+    "packaging_audit": {
+      "python_requires_raw": ">=3.6.*",
+      "python_requires_pep440_valid": false,
+      "python_requires_pep440_error": "InvalidSpecifier: Invalid specifier: '>=3.6.*'",
+      "setup_declares_xarray": true,
+      "xarray_imported_anywhere": false,
+      "setup_pins_pyyaml_5": true,
+      "requirements_pins_old_versions": [
+        "rasterio~=1.2.3",
+        "simplejson~=3.17.0",
+        "numpy~=1.20.3",
+        "pandas~=1.2.4",
+        "xarray~=0.18.2",
+        "scipy~=1.6.3",
+        "pathos~=0.2.6",
+        "PyYAML~=5.4.1"
+      ],
+      "pkg_resources_occurrences": [
+        "population_gravity/data_prep.py:3: import pkg_resources",
+        "population_gravity/data_prep.py:99: df = pd.read_csv(pkg_resources.resource_filename('population_gravity', 'data/neighboring_states_150km.csv'))",
+        "population_gravity/tests/test_projection_outputs.py:11: import pkg_resources",
+        "population_gravity/tests/test_projection_outputs.py:30: COMP_RURAL_2020 = utils.raster_to_array(pkg_resources.resource_filename('population_gravity', f'tests/data/comp_data/{STATE_NAME}_1km_{SCENARIO}_rural_2020.tif'))",
+        "population_gravity/tests/test_projection_outputs.py:31: COMP_URBAN_2020 = utils.raster_to_array(pkg_resources.resource_filename('population_gravity', f'tests/data/comp_data/{STATE_NAME}_1km_{SCENARIO}_urban_2020.tif'))",
+        "population_gravity/tests/test_projection_outputs.py:32: COMP_TOTAL_2020 = utils.raster_to_array(pkg_resources.resource_filename('population_gravity', f'tests/data/comp_data/{STATE_NAME}_1km_{SCENARIO}_total_2020.tif'))",
+        "population_gravity/tests/test_projection_outputs.py:34: GRID_COORD_FILE = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_coordinates.csv')",
+        "population_gravity/tests/test_projection_outputs.py:35: HIST_RURAL_RASTER = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_rural_2010_1km.tif')",
+        "population_gravity/tests/test_projection_outputs.py:36: HIST_URBAN_RASTER = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_urban_2010_1km.tif')",
+        "population_gravity/tests/test_projection_outputs.py:37: PROJ_POP_FILE = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_{SCENARIO}_popproj.csv')",
+        "population_gravity/tests/test_projection_outputs.py:38: ONE_D_IND_FILE = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_within_indices.txt')",
+        "population_gravity/tests/test_projection_outputs.py:39: HIST_SUITABILITY = pkg_resources.resource_filename('population_gravity', f'tests/data/inputs/{STATE_NAME}_mask_short_term.tif')"
+      ],
+      "unsafe_yaml_load_occurrences": [
+        "population_gravity/read_config.py:445: return yaml.load(yml)",
+        "population_gravity/read_config.py:601: return yaml.load(yml)"
+      ],
+      "test_data_committed_mb": 71.06,
+      "ci_deprecated_items": [
+        "actions/checkout@v1",
+        "actions/setup-python@master",
+        "python-version: 3.9",
+        "python setup.py install",
+        "codecov/codecov-action@v1"
+      ]
+    }
+  },
+  "bug_probes": {
+    "01_yaml_load_pyyaml6": {
+      "bug_confirmed": true,
+      "error_type": "TypeError",
+      "error": "load() missing 1 required positional argument: 'Loader'"
+    },
+    "02_validate_directory_paren_bug": {
+      "bug_confirmed": true,
+      "note": "Returned value instead of raising NotADirectoryError due to os.path.isdir(directory is False)",
+      "returned": "None"
+    },
+    "03_validate_float_int_valueerror": {
+      "validate_float": {
+        "bug_confirmed": true,
+        "error_type": "ValueError",
+        "error": "could not convert string to float: 'abc'",
+        "note": "Only TypeError is caught; non-numeric strings raise raw ValueError"
+      },
+      "validate_int": {
+        "bug_confirmed": true,
+        "error_type": "ValueError",
+        "error": "invalid literal for int() with base 10: 'abc'",
+        "note": "Only TypeError is caught; non-numeric strings raise raw ValueError"
+      }
+    },
+    "04_none_scenario_crash": {
+      "bug_confirmed": true,
+      "error_type": "AttributeError",
+      "error": "'NoneType' object has no attribute 'lower'"
+    },
+    "05_model_calibrate_crashes": {
+      "init_without_popproj": {
+        "bug_confirmed": true,
+        "stage": "Model.__init__ -> process_df_projected()",
+        "error_type": "ValueError",
+        "error": "Invalid file path or buffer object type: <class 'NoneType'>"
+      },
+      "init_with_popproj_none_ab": {
+        "bug_confirmed": true,
+        "stage": "Model.initialize() -> self.alpha_urban -> validate_range(None)",
+        "error_type": "TypeError",
+        "error": "'>=' not supported between instances of 'NoneType' and 'float'"
+      }
+    },
+    "06_calibrate_float32_grid_drop": {
+      "bug_confirmed": false,
+      "total_grid_points": 50,
+      "dropped_as_nan": 0,
+      "fraction_lost": 0.0
+    },
+    "07_calibrate_nodata_overflow": {
+      "bug_confirmed": false,
+      "vermont_2000_neg_cells": 0,
+      "vermont_2000_neginf_overflow_cells": 0,
+      "total_cells": 169312
+    },
+    "08_calibrate_typo_and_return": {
+      "bug_confirmed": true,
+      "output_filename_typo": true,
+      "model_calibrate_discards_return": true
+    },
+    "09_data_prep_broken": {
+      "mosaic_neighbors": {
+        "bug_confirmed": true,
+        "error_type": "TypeError",
+        "error": "construct_file_list() missing 3 required positional arguments: 'state_name', 'template_raster', and 'one_dimension_indices'"
+      },
+      "construct_file_list": {
+        "bug_confirmed": true,
+        "error_type": "TypeError",
+        "error": "construct_file_name() missing 2 required positional arguments: 'scenario' and 'output_directory'"
+      },
+      "get_state_neighbors_hawaii": {
+        "bug_confirmed": true,
+        "error_type": "IndexError",
+        "error": "index 0 is out of bounds for axis 0 with size 0"
+      },
+      "get_state_neighbors_alaska": {
+        "bug_confirmed": true,
+        "error_type": "IndexError",
+        "error": "index 0 is out of bounds for axis 0 with size 0"
+      }
+    },
+    "10_raster_to_csv_coords_crash": {
+      "bug_confirmed": true,
+      "error_type": "ValueError",
+      "error": "All arrays must be of the same length",
+      "coords_len": 48399,
+      "within_len": 161
+    },
+    "11_array_to_raster_mask_leakage": {
+      "bug_confirmed": true,
+      "state_tested": "vermont",
+      "leaked_pixel_count": 536,
+      "leaked_pixel_sum": 487.7932,
+      "note": "Passing all-zeros within_indices still writes nonzero mask values outside within_indices"
+    },
+    "12_suitability_1d_wraparound": {
+      "bug_confirmed": true,
+      "negative_index_wrap_value": 1000.0,
+      "horizontal_row_wrap_value": 500.0,
+      "expected_with_2d_bounds_check": 0.0
+    },
+    "13_memoryfile_closed_on_return": {
+      "bug_confirmed": true,
+      "dataset_closed_flag": false,
+      "read_succeeded_accidentally_in_rasterio": true,
+      "read_error": null,
+      "note": "with MemoryFile() as memfile: exits and unlinks GDAL vsimem buffer while dataset handle stays open/dangling"
+    },
+    "14_handle_leak_and_uncached_properties": {
+      "bug_confirmed": true,
+      "template_raster_object_left_open": true,
+      "one_dimension_indices_re_reads_disk_each_access": true,
+      "historical_suitability_re_reads_disk_each_access": true,
+      "df_indicies_rebuilds_dataframe_each_access": true
+    },
+    "15_logger_global_shutdown": {
+      "bug_confirmed": true,
+      "observed": "0|'before'",
+      "note": "Removes ALL handlers from global root logger (including caller/pytest handlers) and calls logging.shutdown()"
+    },
+    "16_stale_example_and_docs_kwargs": {
+      "bug_confirmed": true,
+      "example_py_invalid_kwargs": [
+        "projection_end_year",
+        "time_step"
+      ],
+      "readme_stale_args": [
+        "time_step"
+      ]
+    },
+    "17_zero_suitability_nan": {
+      "bug_confirmed": true,
+      "nan_count": 10
+    },
+    "18_negative_mod_zero_new_tot_suitability": {
+      "bug_confirmed": true,
+      "hit_zero_new_tot_suitability": true,
+      "result_contains_nan": true,
+      "final_est": [
+        0.0,
+        null,
+        null
+      ]
+    },
+    "19_mro_and_api_typos": {
+      "bug_confirmed": true,
+      "super_skips_logger_class": true,
+      "read_config_df_indicies_typo": true,
+      "join_coords_vaild_typo": true
+    },
+    "20_neighbor_table_gaps": {
+      "bug_confirmed": true,
+      "missing_states_from_100km_csv": [
+        "alaska",
+        "hawaii"
+      ],
+      "missing_states_from_150km_csv": [
+        "alaska",
+        "hawaii"
+      ],
+      "conus_states_with_150km_neighbors_intersecting_100km_bbox_count": 24,
+      "sample_gaps": {
+        "alabama": [
+          "north_carolina"
+        ],
+        "connecticut": [
+          "maine"
+        ],
+        "delaware": [
+          "district_of_columbia",
+          "new_york"
+        ],
+        "district_of_columbia": [
+          "delaware",
+          "new_jersey"
+        ],
+        "florida": [
+          "louisiana"
+        ],
+        "illinois": [
+          "minnesota"
+        ],
+        "indiana": [
+          "missouri",
+          "tennessee"
+        ],
+        "louisiana": [
+          "florida"
+        ],
+        "maine": [
+          "connecticut",
+          "rhode_island"
+        ],
+        "maryland": [
+          "ohio"
+        ]
+      }
+    }
+  },
+  "numerical_integrity": {
+    "negative_alpha_blowup_51states": {
+      "states_with_blowup_over_1e6": 48,
+      "states_with_blowup_over_1e12": 39,
+      "states_with_blowup_over_1e18": 21,
+      "top_10_worst": [
+        {
+          "state": "california",
+          "source_year": 2020,
+          "next_year": 2030,
+          "min_alpha": -1.89449633,
+          "min_pos_pop": 3.2670040553084504e-38,
+          "max_pop_pow_alpha": 1.0394554253893167e+71,
+          "cells_below_1e6_across_decades": 379213
+        },
+        {
+          "state": "michigan",
+          "source_year": 2020,
+          "next_year": 2030,
+          "min_alpha": -2.0,
+          "min_pos_pop": 1.0912178472012138e-27,
+          "max_pop_pow_alpha": 8.3980233770371e+53,
+          "cells_below_1e6_across_decades": 12855
+        },
+        {
+          "state": "arizona",
+          "source_year": 2020,
+          "next_year": 2030,
+          "min_alpha": -0.8732128728864226,
+          "min_pos_pop": 1.401298464324817e-45,
+          "max_pop_pow_alpha": 1.467664648241706e+39,
+          "cells_below_1e6_across_decades": 87957
+        },
+        {
+          "state": "florida",
+          "source_year": 2040,
+          "next_year": 2050,
+          "min_alpha": -2.0,
+          "min_pos_pop": 5.672962322192932e-19,
+          "max_pop_pow_alpha": 3.107278654891709e+36,
+          "cells_below_1e6_across_decades": 102572
+        },
+        {
+          "state": "nevada",
+          "source_year": 2050,
+          "next_year": 2060,
+          "min_alpha": -2.0,
+          "min_pos_pop": 1.7710269854956875e-18,
+          "max_pop_pow_alpha": 3.188229990069767e+35,
+          "cells_below_1e6_across_decades": 555508
+        },
+        {
+          "state": "wyoming",
+          "source_year": 2040,
+          "next_year": 2050,
+          "min_alpha": -2.0,
+          "min_pos_pop": 2.1469779689438535e-14,
+          "max_pop_pow_alpha": 2.1694259165101652e+27,
+          "cells_below_1e6_across_decades": 114464
+        },
+        {
+          "state": "new_mexico",
+          "source_year": 2040,
+          "next_year": 2050,
+          "min_alpha": -2.0,
+          "min_pos_pop": 3.664227599185603e-14,
+          "max_pop_pow_alpha": 7.447921951958064e+26,
+          "cells_below_1e6_across_decades": 5014
+        },
+        {
+          "state": "montana",
+          "source_year": 2040,
+          "next_year": 2050,
+          "min_alpha": -2.0,
+          "min_pos_pop": 4.593141527385082e-14,
+          "max_pop_pow_alpha": 4.740021866223615e+26,
+          "cells_below_1e6_across_decades": 1644
+        },
+        {
+          "state": "pennsylvania",
+          "source_year": 2040,
+          "next_year": 2050,
+          "min_alpha": -2.0,
+          "min_pos_pop": 6.275581725286028e-14,
+          "max_pop_pow_alpha": 2.5391714171644503e+26,
+          "cells_below_1e6_across_decades": 2086
+        },
+        {
+          "state": "idaho",
+          "source_year": 2020,
+          "next_year": 2030,
+          "min_alpha": -0.7983695609927326,
+          "min_pos_pop": 1.0868092713599962e-33,
+          "max_pop_pow_alpha": 2.076499308650807e+26,
+          "cells_below_1e6_across_decades": 24510
+        }
+      ]
+    },
+    "negative_mod_sparsity_collapse": {
+      "district_of_columbia": {
+        "within_cells": 161,
+        "urban_nonzero": {
+          "2010": 160,
+          "2020": 161,
+          "2030": 161,
+          "2100": 124
+        },
+        "rural_nonzero": {
+          "2010": 0,
+          "2020": 0,
+          "2030": 0,
+          "2100": 0
+        }
+      },
+      "rhode_island": {
+        "within_cells": 2824,
+        "urban_nonzero": {
+          "2010": 1369,
+          "2020": 2813,
+          "2030": 2813,
+          "2100": 608
+        },
+        "rural_nonzero": {
+          "2010": 1961,
+          "2020": 2822,
+          "2030": 2822,
+          "2100": 2405
+        }
+      },
+      "delaware": {
+        "within_cells": 5119,
+        "urban_nonzero": {
+          "2010": 1599,
+          "2020": 5010,
+          "2030": 5010,
+          "2100": 1200
+        },
+        "rural_nonzero": {
+          "2010": 4376,
+          "2020": 5083,
+          "2030": 5083,
+          "2100": 3457
+        }
+      },
+      "hawaii": {
+        "within_cells": 16651,
+        "urban_nonzero": {
+          "2010": 1612,
+          "2020": 14243,
+          "2030": 14251,
+          "2100": 813
+        },
+        "rural_nonzero": {
+          "2010": 9349,
+          "2020": 14718,
+          "2030": 14726,
+          "2100": 14276
+        }
+      },
+      "vermont": {
+        "within_cells": 24905,
+        "urban_nonzero": {
+          "2010": 944,
+          "2020": 22205,
+          "2030": 931,
+          "2100": 358
+        },
+        "rural_nonzero": {
+          "2010": 23700,
+          "2020": 24373,
+          "2030": 24016,
+          "2100": 21144
+        }
+      },
+      "west_virginia": {
+        "within_cells": 62750,
+        "urban_nonzero": {
+          "2010": 3713,
+          "2020": 3377,
+          "2030": 3047,
+          "2100": 1702
+        },
+        "rural_nonzero": {
+          "2010": 59399,
+          "2020": 58996,
+          "2030": 58676,
+          "2100": 46198
+        }
+      }
+    },
+    "alpha_zero_semantics": {
+      "np_power_nan_0": 1.0,
+      "np_power_0_0": 1.0,
+      "note": "In IEEE 754, pow(NaN, 0.0) == 1.0, so zero-pop cells (including oceans/outside-state) get weight 1.0 when alpha == 0.0"
+    },
+    "calibration_optimizer_probe_dc_urban": {
+      "published_alpha_beta": [
+        2.0,
+        1.500489476
+      ],
+      "published_objective": 48863.05495,
+      "fast_obj_at_published": 48863.05589660911,
+      "brute_x0": [
+        1.0,
+        1.0
+      ],
+      "brute_f0": 50795.33065517965,
+      "slsqp_x": [
+        2.0,
+        1.5009713321491056
+      ],
+      "slsqp_fun": 48863.04651512832,
+      "slsqp_success": true,
+      "slsqp_message": "Optimization terminated successfully",
+      "powell_x": [
+        1.9999999983042176,
+        1.508667839424332
+      ],
+      "powell_fun": 48862.903386432896,
+      "powell_success": true
+    }
+  },
+  "performance_profile": {
+    "profiles": [
+      {
+        "state": "district_of_columbia",
+        "n_within_cells": 161,
+        "n_total_cells": 48399,
+        "coords_csv_mb": 1.84,
+        "init_seconds": 0.0134,
+        "all_index_retriever_seconds": 0.0057,
+        "dist_matrix_kdtree_seconds": 0.0356,
+        "dist_matrix_analytic_seconds": 0.005098,
+        "dist_matrix_speedup": 8.1,
+        "analytic_kernel_exact_offset_match": true,
+        "analytic_kernel_max_dist_diff_km": 0.0,
+        "suitability_pathos_seconds": 0.0634,
+        "suitability_hybrid_fft_seconds": 0.0051,
+        "suitability_speedup": 12.4,
+        "suitability_hybrid_fft_max_rel_diff": 1.891510132593387e-08,
+        "write_raster_seconds": 0.0082
+      },
+      {
+        "state": "rhode_island",
+        "n_within_cells": 2824,
+        "n_total_cells": 81000,
+        "coords_csv_mb": 3.08,
+        "init_seconds": 0.0209,
+        "all_index_retriever_seconds": 0.0071,
+        "dist_matrix_kdtree_seconds": 0.0539,
+        "dist_matrix_analytic_seconds": 0.005974,
+        "dist_matrix_speedup": 10.2,
+        "analytic_kernel_exact_offset_match": true,
+        "analytic_kernel_max_dist_diff_km": 0.0,
+        "suitability_pathos_seconds": 0.0697,
+        "suitability_hybrid_fft_seconds": 0.0056,
+        "suitability_speedup": 12.3,
+        "suitability_hybrid_fft_max_rel_diff": 9.39585498494907e-09,
+        "write_raster_seconds": 0.0086
+      },
+      {
+        "state": "vermont",
+        "n_within_cells": 24905,
+        "n_total_cells": 169312,
+        "coords_csv_mb": 6.58,
+        "init_seconds": 0.0385,
+        "all_index_retriever_seconds": 0.0072,
+        "dist_matrix_kdtree_seconds": 0.0673,
+        "dist_matrix_analytic_seconds": 0.006648,
+        "dist_matrix_speedup": 11.2,
+        "analytic_kernel_exact_offset_match": true,
+        "analytic_kernel_max_dist_diff_km": 0.0,
+        "suitability_pathos_seconds": 0.465,
+        "suitability_hybrid_fft_seconds": 0.009,
+        "suitability_speedup": 51.6,
+        "suitability_hybrid_fft_max_rel_diff": 1.8495439915736358e-08,
+        "write_raster_seconds": 0.0108
+      },
+      {
+        "state": "west_virginia",
+        "n_within_cells": 62750,
+        "n_total_cells": 357006,
+        "coords_csv_mb": 13.78,
+        "init_seconds": 0.0684,
+        "all_index_retriever_seconds": 0.0105,
+        "dist_matrix_kdtree_seconds": 0.0856,
+        "dist_matrix_analytic_seconds": 0.007349,
+        "dist_matrix_speedup": 13.1,
+        "analytic_kernel_exact_offset_match": true,
+        "analytic_kernel_max_dist_diff_km": 8.526512829121202e-14,
+        "suitability_pathos_seconds": 1.1913,
+        "suitability_hybrid_fft_seconds": 0.0167,
+        "suitability_speedup": 71.3,
+        "suitability_hybrid_fft_max_rel_diff": 4.9079918559526057e-08,
+        "write_raster_seconds": 0.0179
+      }
+    ]
+  },
+  "data_audit_51states": {
+    "total_regions": 51,
+    "space_named_regions_count": 11,
+    "space_named_regions": [
+      "district_of_columbia",
+      "new_hampshire",
+      "new_jersey",
+      "new_mexico",
+      "new_york",
+      "north_carolina",
+      "north_dakota",
+      "rhode_island",
+      "south_carolina",
+      "south_dakota",
+      "west_virginia"
+    ],
+    "crs_distribution": {
+      "ESRI:102003": 49,
+      "EPSG:3338": 1,
+      "ESRI:102007": 1
+    },
+    "non_exact_1000m_res_regions": [
+      {
+        "state": "florida",
+        "res": [
+          1000.0000000000001,
+          1000.0
+        ]
+      },
+      {
+        "state": "georgia",
+        "res": [
+          1000.0000000000001,
+          1000.0
+        ]
+      },
+      {
+        "state": "ohio",
+        "res": [
+          1000.0000000000002,
+          1000.0
+        ]
+      },
+      {
+        "state": "tennessee",
+        "res": [
+          1000.0000000000001,
+          1000.0
+        ]
+      }
+    ],
+    "all_regions_have_extra_mask_pixels": true,
+    "top_5_extra_mask_pixels": [
+      {
+        "state": "alaska",
+        "within_cells": 1508744,
+        "extra_mask_cells": 32691
+      },
+      {
+        "state": "florida",
+        "within_cells": 146655,
+        "extra_mask_cells": 6006
+      },
+      {
+        "state": "texas",
+        "within_cells": 685599,
+        "extra_mask_cells": 5678
+      },
+      {
+        "state": "louisiana",
+        "within_cells": 119154,
+        "extra_mask_cells": 4583
+      },
+      {
+        "state": "michigan",
+        "within_cells": 150585,
+        "extra_mask_cells": 3642
+      }
+    ],
+    "bottom_5_extra_mask_pixels": [
+      {
+        "state": "vermont",
+        "within_cells": 24905,
+        "extra_mask_cells": 536
+      },
+      {
+        "state": "connecticut",
+        "within_cells": 12860,
+        "extra_mask_cells": 457
+      },
+      {
+        "state": "rhode_island",
+        "within_cells": 2824,
+        "extra_mask_cells": 377
+      },
+      {
+        "state": "delaware",
+        "within_cells": 5119,
+        "extra_mask_cells": 341
+      },
+      {
+        "state": "district_of_columbia",
+        "within_cells": 161,
+        "extra_mask_cells": 45
+      }
+    ],
+    "top_10_2010_raster_vs_csv_discrepancies": [
+      {
+        "state": "hawaii",
+        "raster_2010_total": 1316815.42,
+        "csv_2010_total": 1360301.0,
+        "diff": -43485.58,
+        "rel_diff": 0.031968
+      },
+      {
+        "state": "alaska",
+        "raster_2010_total": 691089.06,
+        "csv_2010_total": 710231.02,
+        "diff": -19141.96,
+        "rel_diff": 0.026952
+      },
+      {
+        "state": "rhode_island",
+        "raster_2010_total": 1024260.85,
+        "csv_2010_total": 1052567.0,
+        "diff": -28306.15,
+        "rel_diff": 0.026892
+      },
+      {
+        "state": "maine",
+        "raster_2010_total": 1301212.84,
+        "csv_2010_total": 1328361.0,
+        "diff": -27148.16,
+        "rel_diff": 0.020437
+      },
+      {
+        "state": "florida",
+        "raster_2010_total": 18433844.88,
+        "csv_2010_total": 18801310.0,
+        "diff": -367465.12,
+        "rel_diff": 0.019545
+      },
+      {
+        "state": "new_york",
+        "raster_2010_total": 19078977.5,
+        "csv_2010_total": 19376040.0,
+        "diff": -297062.5,
+        "rel_diff": 0.015331
+      },
+      {
+        "state": "washington",
+        "raster_2010_total": 6625938.5,
+        "csv_2010_total": 6724540.0,
+        "diff": -98601.5,
+        "rel_diff": 0.014663
+      },
+      {
+        "state": "massachusetts",
+        "raster_2010_total": 6458577.94,
+        "csv_2010_total": 6547629.0,
+        "diff": -89051.06,
+        "rel_diff": 0.013601
+      },
+      {
+        "state": "maryland",
+        "raster_2010_total": 5704428.62,
+        "csv_2010_total": 5773552.0,
+        "diff": -69123.38,
+        "rel_diff": 0.011972
+      },
+      {
+        "state": "connecticut",
+        "raster_2010_total": 3534229.81,
+        "csv_2010_total": 3574097.0,
+        "diff": -39867.19,
+        "rel_diff": 0.011154
+      }
+    ]
+  },
+  "code_quality": {
+    "module_metrics": [
+      {
+        "file": "__init__.py",
+        "lines": 17,
+        "classes": [],
+        "n_functions": 0,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "data_prep.py",
+        "lines": 191,
+        "classes": [],
+        "n_functions": 6,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "downscale_calibrate.py",
+        "lines": 146,
+        "classes": [],
+        "n_functions": 3,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "downscale_projection.py",
+        "lines": 265,
+        "classes": [],
+        "n_functions": 4,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "downscale_utilities.py",
+        "lines": 551,
+        "classes": [],
+        "n_functions": 16,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "example.py",
+        "lines": 193,
+        "classes": [
+          "TestProjectedOutputs"
+        ],
+        "n_functions": 2,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "logger.py",
+        "lines": 75,
+        "classes": [
+          "Logger"
+        ],
+        "n_functions": 6,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "main.py",
+        "lines": 269,
+        "classes": [
+          "Model"
+        ],
+        "n_functions": 6,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "process_step.py",
+        "lines": 47,
+        "classes": [
+          "ProcessStep"
+        ],
+        "n_functions": 1,
+        "n_type_annotated_functions": 0
+      },
+      {
+        "file": "read_config.py",
+        "lines": 601,
+        "classes": [
+          "ReadConfig"
+        ],
+        "n_functions": 33,
+        "n_type_annotated_functions": 0
+      }
+    ],
+    "total_lines": 2355,
+    "total_functions": 77,
+    "total_type_annotated_functions": 0,
+    "todo_and_placeholder_docstrings": [
+      "data_prep.py:120: #TODO:  load prev years CSV files",
+      "data_prep.py:170: \"\"\"asdf\"\"\"",
+      "downscale_calibrate.py:33: TODO: Fill in docs",
+      "downscale_utilities.py:401: \"\"\"TODO: Fill in description"
+    ]
+  },
+  "total_seconds": 23.0
+}

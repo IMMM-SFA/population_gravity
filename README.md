@@ -31,12 +31,16 @@ and the state-level model code used in that publication can be found here:
 
 
 ## Getting Started
-The `population_gravity` package uses only **Python 3.6** and up.
+The `population_gravity` package requires **Python 3.10+**.
 
 ### Step 1:
-You can install `population_gravity` from GitHub by running the following from your terminal:
+Install `population_gravity` locally or directly from GitHub:
 
-`python -m pip install -e git://github.com/IMMM-SFA/population_gravity.git@main#egg=population_gravity`
+```bash
+python -m pip install -e .
+# or directly from GitHub:
+python -m pip install "git+https://github.com/IMMM-SFA/population_gravity.git@main"
+```
 
 ### Step 2:
 Confirm that the module and its dependencies have been installed by running from your prompt:
@@ -55,7 +59,7 @@ See examples below for how to pass into the `Model` class
 | Argument | Type | Description |
 |----|----|----|
 | `config_file` | string | Full path to configuration YAML file with file name and extension. If not provided by the user, the code will default to the expectation of alternate arguments. |
-| `grid_coordinates_file` | string | Full path with file name and extension to the CSV file containing the coordinates for each 1 km grid cell within the target state. File includes a header with the fields XCoord, YCoord, FID.,Where data types and field descriptions are as follows: (XCoord, float, X coordinate in meters),(YCoord, float, Y coordinate in meters),(FID, int, Unique feature id) |
+| `grid_coordinates_file` | string (optional) | Optional full path to the CSV file containing coordinates (`XCoord`, `YCoord`, `FID`) for each 1 km grid cell. When omitted, coordinates are inferred directly from the template raster's affine transform. |
 | `historical_suitability_raster` | string | Full path with file name and extension to the suitability raster containing values from 0.0 to 1.0 for each 1 km grid cell representing suitability depending on topographic and land use and land cover characteristics within the target state. |
 | `base_rural_pop_raster` | string | Full path with file name and extension to a raster containing rural population counts for each 1 km grid cell for the historical base time step. |
 | `base_urban_pop_raster` | string | Full path with file name and extension to a raster containing urban population counts for each 1 km grid cell for the historical base time step. |
@@ -69,8 +73,10 @@ See examples below for how to pass into the `Model` class
 | `scenario` | string | String representing the scenario with no spaces. Must match what is in the `projected_population_file` if passing population projections in using a file. |
 | `state_name` | string | Target state name with no spaces separated by an underscore. |
 | `historic_base_year` | integer | Four digit historic base year. |
-| `projection_year` | integer | Four digit first year to process for the projection. |
-| `time_step` | integer | Number of steps (e.g. number of years between projections) |
+| `projection_year` | integer | Four digit target year to process for the projection. |
+| `legacy_compat` | boolean | Default `True` reproduces published Zoraghein & O'Neill (2020) behavior (including template mask background values, float32 summation, and legacy `alpha == 0` / `alpha < 0` rules). Set `False` for v2 mode (strict `nodata` outside `within_indices`, `pop_min_threshold` guard against negative-alpha blowups, and populated-only `alpha == 0` weights). |
+| `pop_min_threshold` | float | Optional minimum population threshold for negative-`alpha` weights and post-decline dust cleanup. Defaults to `0.0` when `legacy_compat=True` and `1e-2` when `legacy_compat=False`. |
+| `optimizer_method` | string | Pass-two `scipy.optimize.minimize` method for calibration (default `"SLSQP"`; also supports derivative-free `"Powell"` / `"Nelder-Mead"`). |
 | `rural_pop_proj_n` | float | Rural population projection count for the projected year being calculated. These can be read from the `projected_population_file` instead. |
 | `urban_pop_proj_n` | float | Urban population projection count for the projected year being calculated. These can be read from the `projected_population_file` instead. |
 | `calibration_urban_year_one_raster` | string | Only used for running calibration.  Full path with file name and extension to a raster containing urban population counts for each 1 km grid cell for year one of the calibration. |
@@ -189,3 +195,20 @@ run = Model(grid_coordinates_file='<Full path with file name and extension to th
 
 run.calibrate()
 ```
+
+## Benchmarking & Diagnostics
+An SSP3 reproducibility benchmark suite and deep diagnostic test battery live in `benchmarks/`:
+
+```bash
+# Fast Tier 0 smoke check (DC + RI, 2020 & 2030)
+python benchmarks/run_ssp3_benchmark.py --tier tier0 --mode teacher_forced
+
+# Full Tier 1 SSP3 comp set + comparison against baseline v1.1.2
+python benchmarks/run_ssp3_benchmark.py --tier tier1 --mode all --save-baseline benchmarks/runs/candidate
+python benchmarks/compare_benchmarks.py --baseline benchmarks/baselines/ssp3_baseline_v1.1.2.json --candidate benchmarks/runs/candidate.json
+
+# Deep diagnostic audit
+python benchmarks/run_diagnostics.py
+```
+
+See [docs/DIAGNOSTIC_REPORT.md](docs/DIAGNOSTIC_REPORT.md) for baseline accuracy tables and detailed engineering/scientific notes.

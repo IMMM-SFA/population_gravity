@@ -1,601 +1,536 @@
 """
-Configuration reader for the population_gravity model
+Configuration reader for the population_gravity model.
 
 @author   Chris R. Vernon
 @email:   chris.vernon@pnnl.gov
 
 License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
-
 """
 
-import datetime
-import os
-import simplejson
+from __future__ import annotations
 
+import datetime
+import json
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
 import rasterio
 import yaml
-
-import pandas as pd
 
 import population_gravity.downscale_utilities as utils
 
 
 class ReadConfig:
-    """Read configuration data either provided in the configuration YAML file or as passed in via arguments.
+    """Read configuration data either from a YAML file or keyword arguments.
 
-    :param config_file:                         string. Full path to configuration YAML file with file name and
-                                                extension. If not provided by the user, the code will default to the
-                                                expectation of alternate arguments.
-
-    :param grid_coordinates_file:               string. Full path with file name and extension to the CSV file
-                                                containing the coordinates for each 1 km grid cell within the target
-                                                state. File includes a header with the fields XCoord, YCoord, FID.
-                                                Where data types and field descriptions are as follows:
-                                                (XCoord, float, X coordinate in meters),
-                                                (YCoord, float, Y coordinate in meters),
-                                                (FID, int, Unique feature id)
-
-    :param historical_suitability_raster:       string. Full path with file name and extension to the suitability
-                                                raster containing values from 0.0 to 1.0 for each 1 km grid cell
-                                                representing suitability depending on topographic and land use and
-                                                land cover characteristics within the target state.
-
-    :param base_rural_pop_raster:         string. Full path with file name and extension to a raster containing
-                                                rural population counts for each 1 km grid cell for the historical
-                                                base time step.
-
-    :param base_urban_pop_raster:         string. Full path with file name and extension to a raster containing
-                                                urban population counts for each 1 km grid cell for the historical
-                                                base time step.
-
-    :param projected_population_file:           string. Full path with file name and extension to a CSV file containing
-                                                population projections per year separated into urban and rural
-                                                categories.  Field descriptions for require fields as follows:
-                                                (Year, integer, four digit year),
-                                                (UrbanPop, float, population count for urban),
-                                                (RuralPop, float, population count for rural),
-                                                (Scenario, string, scenario as set in the `scenario` variable)
-
-    :param one_dimension_indices_file:          string. Full path with file name and extension to the text file
-                                                containing a file structured as a Python list (e.g. [0, 1]) that
-                                                contains the index of each grid cell when flattened from a 2D array to
-                                                a 1D array for the target state.
-
-    :param output_directory:                    string. Full path with file name and extension to the output directory
-                                                where outputs and the log file will be written.
-
-    :param alpha_urban:                         float. Alpha parameter for urban. Represents the degree to which the
-                                                population size of surrounding cells translates into the suitability
-                                                of a focal cell.  A positive value indicates that the larger the
-                                                population that is located within the 100 km neighborhood, the more
-                                                suitable the focal cell is.  More negative value implies less suitable.
-                                                Acceptable range:  -2.0 to 2.0
-
-    :param beta_urban:                          float. Beta parameter for urban. Reflects the significance of distance
-                                                to surrounding cells on the suitability of a focal cell.  Within 100 km,
-                                                beta determines how distance modifies the effect on suitability.
-                                                Acceptable range:  -0.5 to 2.0
-
-    :param alpha_rural:                         float. Alpha parameter for rural. Represents the degree to which the
-                                                population size of surrounding cells translates into the suitability
-                                                of a focal cell.  A positive value indicates that the larger the
-                                                population that is located within the 100 km neighborhood, the more
-                                                suitable the focal cell is.  More negative value implies less suitable.
-                                                Acceptable range:  -2.0 to 2.0
-
-    :param beta_rural:                          float. Beta parameter for rural. Reflects the significance of distance
-                                                to surrounding cells on the suitability of a focal cell.  Within 100 km,
-                                                beta determines how distance modifies the effect on suitability.
-                                                Acceptable range:  -0.5 to 2.0
-
-    :param scenario:                            string. String representing the scenario with no spaces. Must match
-                                                what is in the `projected_population_file` if passing population
-                                                projections in using a file.
-
-    :param state_name:                          string. Target state name with no spaces separated by an underscore.
-
-    :param historic_base_year:                  int. Four digit historic base year.
-
-    :param projection_year:               int. Four digit first year to process for the projection.
-
-    :param projection_end_year:                 int. Four digit last year to process for the projection.
-
-    :param time_step:                           int. Number of steps (e.g. number of years between projections)
-
-    :param rural_pop_proj_n:                    float.  Rural population projection count for the projected year being
-                                                calculated.  These can be read from the `projected_population_file`
-                                                instead.
-
-    :param urban_pop_proj_n:                    float.  Urban population projection count for the projected year being
-                                                calculated.  These can be read from the `projected_population_file`
-                                                instead.
-
-    :param calibration_urban_year_one_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing urban population counts for each 1 km
-                                                grid cell for year one of the calibration.
-
-    :param calibration_urban_year_two_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing urban population counts for each 1 km
-                                                grid cell for year two of the calibration.
-
-    :param calibration_rural_year_one_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing rural population counts for each 1 km
-                                                grid cell for year one of the calibration.
-
-    :param calibration_rural_year_two_raster:   string. Only used for running calibration.  Full path with file name and
-                                                extension to a raster containing rural population counts for each 1 km
-                                                grid cell for year two of the  calibration.
-
-    :param kernel_distance_meters:              float. Distance kernel in meters; default 100,000 meters.
-
-    :param write_raster:                        boolean. Optionally export raster output; Default True
-
-    :param write_csv:                           boolean. Optionally export raster as a CSV file without nodata values
-
-    :param write_array2d:                       boolean. Optionally export a NumPy 2D array for each output in the shape
-                                                of the template raster
-
-    :param write_array1d:                       boolean. Optionally export a Numpy 1D flattened array of only grid cells
-                                                within the target state
-
-    :param run_number:                          int. Add on for the file name when running sensitivity analysis
-
-    :param write_logfile:                       boolean.  Optionally write log to file.; Default True
-
-    :param compress_csv:                        boolean.  Optionally compress CSV file to GZIP if outputting in CSV
-
-    :param output_total:                        boolean.  Choice to output total (urban + rural) dataset; Defualt True
-
+    Keyword arguments take precedence over YAML values when both are supplied.
+    Heavy disk resources (template raster, suitability mask, within-state indices,
+    and optional coordinate CSV) are lazily cached to avoid redundant I/O.
     """
 
-    # format for datetime string
-    DATETIME_FORMAT = '%Y-%m-%d_%Hh%Mm%Ss'
+    DATETIME_FORMAT = "%Y-%m-%d_%Hh%Mm%Ss"
 
-    # key names from YAML config file
-    OUT_DIR_KEY = 'output_directory'
-    START_STEP_KEY = 'start_step'
-    THROUGH_STEP_KEY = 'through_step'
-    ALPHA_KEY = 'alpha_param'
-    BETA_KEY = 'beta_param'
+    # Key names supported in YAML config files
+    OUT_DIR_KEY = "output_directory"
+    START_STEP_KEY = "start_step"
+    THROUGH_STEP_KEY = "through_step"
+    ALPHA_KEY = "alpha_param"
+    BETA_KEY = "beta_param"
 
-    # definition of acceptable range of values for parameters
+    # Acceptable parameter range bounds
     MAX_PARAM_VALUE = 10.0
     MIN_PARAM_VALUE = -10.0
 
-    def __init__(self, config_file=None, grid_coordinates_file=None, historical_suitability_raster=None,
-                 base_rural_pop_raster=None, base_urban_pop_raster=None, projected_population_file=None,
-                 one_dimension_indices_file=None, output_directory=None, alpha_urban=None, beta_urban=None,
-                 alpha_rural=None, beta_rural=None, scenario=None, state_name=None, historic_base_year=None,
-                 projection_year=None, rural_pop_proj_n=None,
-                 urban_pop_proj_n=None, calibration_urban_year_one_raster=None, calibration_urban_year_two_raster=None,
-                 calibration_rural_year_one_raster=None, calibration_rural_year_two_raster=None,
-                 kernel_distance_meters=None, write_raster=True, write_csv=False, write_array1d=False,
-                 write_array2d=False, run_number='', write_logfile=True, compress_csv=True, output_total=True,
-                 write_suitability=False, pass_one_alpha_upper=1.0, pass_one_alpha_lower=-1.0,
-                 pass_one_beta_upper=1.0, pass_one_beta_lower=0.0, pass_two_alpha_upper=2.0, pass_two_alpha_lower=-2.0,
-                 pass_two_beta_upper=2.0, pass_two_beta_lower=-0.5, brute_n_alphas=10, brute_n_betas=5):
+    # Default microscopic population floor in v2 mode (legacy_compat=False)
+    DEFAULT_V2_POP_MIN_THRESHOLD = 1e-2
 
+    def __init__(
+        self,
+        config_file: Optional[str] = None,
+        grid_coordinates_file: Optional[str] = None,
+        historical_suitability_raster: Optional[str] = None,
+        base_rural_pop_raster: Optional[str] = None,
+        base_urban_pop_raster: Optional[str] = None,
+        projected_population_file: Optional[str] = None,
+        one_dimension_indices_file: Optional[str] = None,
+        output_directory: Optional[str] = None,
+        alpha_urban: Optional[float] = None,
+        beta_urban: Optional[float] = None,
+        alpha_rural: Optional[float] = None,
+        beta_rural: Optional[float] = None,
+        scenario: Optional[str] = None,
+        state_name: Optional[str] = None,
+        historic_base_year: Optional[int] = None,
+        projection_year: Optional[int] = None,
+        rural_pop_proj_n: Optional[float] = None,
+        urban_pop_proj_n: Optional[float] = None,
+        calibration_urban_year_one_raster: Optional[str] = None,
+        calibration_urban_year_two_raster: Optional[str] = None,
+        calibration_rural_year_one_raster: Optional[str] = None,
+        calibration_rural_year_two_raster: Optional[str] = None,
+        kernel_distance_meters: Optional[float] = 100000.0,
+        write_raster: bool = True,
+        write_csv: bool = False,
+        write_array1d: bool = False,
+        write_array2d: bool = False,
+        run_number: Any = "",
+        write_logfile: bool = True,
+        compress_csv: bool = True,
+        output_total: bool = True,
+        write_suitability: bool = False,
+        pass_one_alpha_upper: float = 1.0,
+        pass_one_alpha_lower: float = -1.0,
+        pass_one_beta_upper: float = 1.0,
+        pass_one_beta_lower: float = 0.0,
+        pass_two_alpha_upper: float = 2.0,
+        pass_two_alpha_lower: float = -2.0,
+        pass_two_beta_upper: float = 2.0,
+        pass_two_beta_lower: float = -0.5,
+        brute_n_alphas: int = 10,
+        brute_n_betas: int = 5,
+        legacy_compat: bool = True,
+        pop_min_threshold: Optional[float] = None,
+        optimizer_method: str = "SLSQP",
+    ) -> None:
         self._config_file = config_file
-        self._alpha_urban = alpha_urban
-        self._alpha_rural = alpha_rural
-        self._beta_urban = beta_urban
-        self._beta_rural = beta_rural
-        self._kernel_distance_meters = kernel_distance_meters
-        self._output_directory = output_directory
+        self._config_cache: Optional[Dict[str, Any]] = None
+        if self._config_file is not None:
+            self.validate_file(self._config_file)
+            self._config_cache = self.get_yaml(self._config_file)
 
-        self.grid_coordinates_file = self.validate_file(grid_coordinates_file)
-        self.grid_coordinates_array = self.get_grid_coordinates_array()
+        def _resolve(arg_val: Any, key: str, default: Any = None) -> Any:
+            if arg_val is not None:
+                return arg_val
+            if self._config_cache is not None and key in self._config_cache:
+                return self._config_cache[key]
+            return default
 
-        # Full path with file name and extension to the suitability raster containing values from 0.0 to 1.0
-        #         for each 1 km grid cell representing suitability depending on topographic and land use and land cover
-        #         characteristics within the target state.
-        self.historical_suitability_raster = self.validate_file(historical_suitability_raster)
+        self._alpha_urban = _resolve(alpha_urban, "alpha_urban")
+        self._alpha_rural = _resolve(alpha_rural, "alpha_rural")
+        self._beta_urban = _resolve(beta_urban, "beta_urban")
+        self._beta_rural = _resolve(beta_rural, "beta_rural")
+        self._kernel_distance_meters = _resolve(
+            kernel_distance_meters, "kernel_distance_meters", 100000.0
+        )
+        self._output_directory = _resolve(output_directory, self.OUT_DIR_KEY)
 
-        self.base_rural_pop_raster = self.validate_file(base_rural_pop_raster)
-        self.base_urban_pop_raster = self.validate_file(base_urban_pop_raster)
+        self.grid_coordinates_file = self.validate_file(
+            _resolve(grid_coordinates_file, "grid_coordinates_file")
+        )
+        self._grid_coordinates_array: Optional[np.ndarray] = None
 
-        self._projected_population_file = projected_population_file
+        self.historical_suitability_raster = self.validate_file(
+            _resolve(historical_suitability_raster, "historical_suitability_raster")
+        )
+        if self.historical_suitability_raster is None:
+            raise ValueError("`historical_suitability_raster` must be provided.")
 
-        self._one_dimension_indices_file = one_dimension_indices_file
+        self.base_rural_pop_raster = self.validate_file(
+            _resolve(base_rural_pop_raster, "base_rural_pop_raster")
+        )
+        self.base_urban_pop_raster = self.validate_file(
+            _resolve(base_urban_pop_raster, "base_urban_pop_raster")
+        )
 
-        # Target scenario name
-        self.scenario = scenario.lower()
+        self._projected_population_file = _resolve(
+            projected_population_file, "projected_population_file"
+        )
+        self._one_dimension_indices_file = _resolve(
+            one_dimension_indices_file, "one_dimension_indices_file"
+        )
 
-        # Target state name
-        self.state_name = state_name.lower()
+        raw_scenario = _resolve(scenario, "scenario")
+        if not isinstance(raw_scenario, str) or not raw_scenario.strip():
+            raise ValueError("`scenario` must be a non-empty string.")
+        self.scenario = raw_scenario.strip().lower()
 
-        # Four digit historic base year
-        self.historic_base_year = self.validate_step(historic_base_year, 'historic_base_year')
+        raw_state = _resolve(state_name, "state_name")
+        if not isinstance(raw_state, str) or not raw_state.strip():
+            raise ValueError("`state_name` must be a non-empty string.")
+        self.state_name = raw_state.strip().lower()
 
-        # Four digit first year to process for the projection
-        self.projection_year = self.validate_step(projection_year, 'projection_year')
+        self.historic_base_year = self.validate_step(
+            _resolve(historic_base_year, "historic_base_year"), "historic_base_year"
+        )
+        self.projection_year = self.validate_step(
+            _resolve(projection_year, "projection_year"), "projection_year"
+        )
 
-        self._rural_pop_proj_n = rural_pop_proj_n
-        self._urban_pop_proj_n = urban_pop_proj_n
+        self._rural_pop_proj_n = _resolve(rural_pop_proj_n, "rural_pop_proj_n")
+        self._urban_pop_proj_n = _resolve(urban_pop_proj_n, "urban_pop_proj_n")
 
-        # Optionally save outputs to a raster
-        self.write_raster = write_raster
+        self.write_raster = bool(_resolve(write_raster, "write_raster", True))
+        self.write_csv = bool(_resolve(write_csv, "write_csv", False))
+        self.write_array1d = bool(_resolve(write_array1d, "write_array1d", False))
+        self.write_array2d = bool(_resolve(write_array2d, "write_array2d", False))
+        self.run_number = _resolve(run_number, "run_number", "")
+        self.write_logfile = bool(_resolve(write_logfile, "write_logfile", True))
+        self.compress_csv = bool(_resolve(compress_csv, "compress_csv", True))
+        self.output_total = bool(_resolve(output_total, "output_total", True))
+        self.write_suitability = bool(
+            _resolve(write_suitability, "write_suitability", False)
+        )
 
-        # Optionally export raster as a CSV file without nodata values;  option set to compress CSV using gzip.
-        #         Exports values for non-NODATA grid cells as field name `value`
-        self.write_csv = write_csv
+        # Compatibility & scientific-mode configuration
+        self.legacy_compat = bool(_resolve(legacy_compat, "legacy_compat", True))
+        raw_thresh = _resolve(pop_min_threshold, "pop_min_threshold")
+        if raw_thresh is not None:
+            self.pop_min_threshold = float(raw_thresh)
+        else:
+            self.pop_min_threshold = (
+                0.0 if self.legacy_compat else self.DEFAULT_V2_POP_MIN_THRESHOLD
+            )
+        self.optimizer_method = str(
+            _resolve(optimizer_method, "optimizer_method", "SLSQP")
+        )
 
-        # Optionally save outputs to a 1D array for cells within the target state
-        self.write_array1d = write_array1d
+        # Calibration specific entries
+        self.calibration_urban_year_one_raster = self.validate_file(
+            _resolve(
+                calibration_urban_year_one_raster, "calibration_urban_year_one_raster"
+            )
+        )
+        self.calibration_urban_year_two_raster = self.validate_file(
+            _resolve(
+                calibration_urban_year_two_raster, "calibration_urban_year_two_raster"
+            )
+        )
+        self.calibration_rural_year_one_raster = self.validate_file(
+            _resolve(
+                calibration_rural_year_one_raster, "calibration_rural_year_one_raster"
+            )
+        )
+        self.calibration_rural_year_two_raster = self.validate_file(
+            _resolve(
+                calibration_rural_year_two_raster, "calibration_rural_year_two_raster"
+            )
+        )
+        self.pass_one_alpha_upper = float(
+            _resolve(pass_one_alpha_upper, "pass_one_alpha_upper", 1.0)
+        )
+        self.pass_one_alpha_lower = float(
+            _resolve(pass_one_alpha_lower, "pass_one_alpha_lower", -1.0)
+        )
+        self.pass_one_beta_upper = float(
+            _resolve(pass_one_beta_upper, "pass_one_beta_upper", 1.0)
+        )
+        self.pass_one_beta_lower = float(
+            _resolve(pass_one_beta_lower, "pass_one_beta_lower", 0.0)
+        )
+        self.pass_two_alpha_upper = float(
+            _resolve(pass_two_alpha_upper, "pass_two_alpha_upper", 2.0)
+        )
+        self.pass_two_alpha_lower = float(
+            _resolve(pass_two_alpha_lower, "pass_two_alpha_lower", -2.0)
+        )
+        self.pass_two_beta_upper = float(
+            _resolve(pass_two_beta_upper, "pass_two_beta_upper", 2.0)
+        )
+        self.pass_two_beta_lower = float(
+            _resolve(pass_two_beta_lower, "pass_two_beta_lower", -0.5)
+        )
+        self.brute_n_alphas = int(_resolve(brute_n_alphas, "brute_n_alphas", 10))
+        self.brute_n_betas = int(_resolve(brute_n_betas, "brute_n_betas", 5))
 
-        # Optionally save outputs to a 1D array for cells within the target state
-        self.write_array2d = write_array2d
+        # Caches for heavy raster/index properties
+        self._template_raster_cache: Optional[
+            Tuple[np.ndarray, np.ndarray, int, int, Dict[str, Any]]
+        ] = None
+        self._one_dimension_indices_cache: Optional[List[int]] = None
+        self._df_indices_cache: Optional[pd.DataFrame] = None
 
-        # An integer add on for the file name when running sensitivity analysis
-        self.run_number = run_number
+        # Read metadata and bounding box from template suitability raster, then close cleanly
+        with rasterio.open(self.historical_suitability_raster) as src:
+            self.metadata = src.meta.copy()
+            self.bbox = utils.create_bbox(src)
+            self.raster_transform = src.transform
+            self.raster_res = src.res
+            self.raster_shape = (src.height, src.width)
+            self.template_raster_object = src  # kept closed; zero leaked file descriptors
 
-        # Optionally write log outputs to a file
-        self.write_logfile = write_logfile
-
-        # Compress CSV to GZIP option
-        self.compress_csv = compress_csv
-
-        # Choice to output total dataset (urban + rural)
-        self.output_total = output_total
-
-        self.write_suitability = write_suitability
-
-        # specific to calibration run
-        self.calibration_urban_year_one_raster = calibration_urban_year_one_raster
-        self.calibration_urban_year_two_raster = calibration_urban_year_two_raster
-        self.calibration_rural_year_one_raster = calibration_rural_year_one_raster
-        self.calibration_rural_year_two_raster = calibration_rural_year_two_raster
-        self.pass_one_alpha_upper = pass_one_alpha_upper
-        self.pass_one_alpha_lower = pass_one_alpha_lower
-        self.pass_one_beta_upper = pass_one_beta_upper
-        self.pass_one_beta_lower = pass_one_beta_lower
-        self.pass_two_alpha_upper = pass_two_alpha_upper
-        self.pass_two_alpha_lower = pass_two_alpha_lower
-        self.pass_two_beta_upper = pass_two_beta_upper
-        self.pass_two_beta_lower = pass_two_beta_lower
-        self.brute_n_alphas = brute_n_alphas
-        self.brute_n_betas = brute_n_betas
-
-        # get a copy of the raster metadata from a states input raster
-        self.template_raster_object, self.metadata = utils.get_raster_with_metadata(self.historical_suitability_raster)
-
-        # import population projection file if exists
+        # Import population projection CSV only when provided & manual totals not supplied
         self.df_projected = self.process_df_projected()
 
-        # Get a bounding box from the historical raster
-        self.bbox = utils.create_bbox(self.template_raster_object)
-
-        # Get a current time in a string matching the specified datetime format
         self.date_time_string = datetime.datetime.now().strftime(self.DATETIME_FORMAT)
-
-        # Convenience wrapper for the DATETIME_FORMAT class attribute
         self.datetime_format = self.DATETIME_FORMAT
 
-        # Validate output directory
+        # Validate output directory (must be specified; created in Model.initialize if missing)
         self.output_directory = self.set_output_directory()
-
-        # Full path with file name and extension to the logfile
-        self.logfile = os.path.join(self.output_directory, f'logfile_{self.scenario}_{self.state_name}_{self.date_time_string}.log')
+        if self.output_directory is not None:
+            self.logfile = os.path.join(
+                self.output_directory,
+                f"logfile_{self.scenario}_{self.state_name}_{self.date_time_string}.log",
+            )
+        else:
+            self.logfile = None
 
     @property
-    def alpha_urban(self):
+    def alpha_urban(self) -> Optional[float]:
         """Alpha urban parameter for model."""
-
-        return self.validate_parameter(self._alpha_urban, 'alpha_urban')
+        return self.validate_parameter(self._alpha_urban, "alpha_urban")
 
     @alpha_urban.setter
-    def alpha_urban(self, value):
-        """Setter for alpha urban parameter."""
-
-        self._alpha_urban = self.validate_parameter(value, 'alpha_urban')
+    def alpha_urban(self, value: Optional[float]) -> None:
+        self._alpha_urban = self.validate_parameter(value, "alpha_urban")
 
     @property
-    def alpha_rural(self):
+    def alpha_rural(self) -> Optional[float]:
         """Alpha rural parameter for model."""
-
-        return self.validate_parameter(self._alpha_rural, 'alpha_rural')
+        return self.validate_parameter(self._alpha_rural, "alpha_rural")
 
     @alpha_rural.setter
-    def alpha_rural(self, value):
-        """Setter for alpha rural parameter."""
-
-        self._alpha_rural = self.validate_parameter(value, 'alpha_rural')
+    def alpha_rural(self, value: Optional[float]) -> None:
+        self._alpha_rural = self.validate_parameter(value, "alpha_rural")
 
     @property
-    def beta_urban(self):
+    def beta_urban(self) -> Optional[float]:
         """Beta urban parameter for model."""
-
-        return self.validate_parameter(self._beta_urban, 'beta_urban')
+        return self.validate_parameter(self._beta_urban, "beta_urban")
 
     @beta_urban.setter
-    def beta_urban(self, value):
-        """Setter for beta urban parameter."""
-
-        self._beta_urban = self.validate_parameter(value, 'beta_urban')
+    def beta_urban(self, value: Optional[float]) -> None:
+        self._beta_urban = self.validate_parameter(value, "beta_urban")
 
     @property
-    def beta_rural(self):
+    def beta_rural(self) -> Optional[float]:
         """Beta rural parameter for model."""
-
-        return self.validate_parameter(self._beta_rural, 'beta_rural')
+        return self.validate_parameter(self._beta_rural, "beta_rural")
 
     @beta_rural.setter
-    def beta_rural(self, value):
-        """Setter for beta rural parameter."""
-
-        self._beta_rural = self.validate_parameter(value, 'beta_rural')
+    def beta_rural(self, value: Optional[float]) -> None:
+        self._beta_rural = self.validate_parameter(value, "beta_rural")
 
     @property
-    def kernel_distance_meters(self):
+    def kernel_distance_meters(self) -> Optional[float]:
         """Distance kernel in meters; default 100,000 meters."""
-
         return self.validate_float(self._kernel_distance_meters)
 
     @kernel_distance_meters.setter
-    def kernel_distance_meters(self, value):
-        """Setter for kernel_distance_meters."""
+    def kernel_distance_meters(self, value: Optional[float]) -> None:
+        self._kernel_distance_meters = self.validate_float(value)
 
-        self._kernel_distance_meters = value
+    @property
+    def grid_coordinates_array(self) -> Optional[np.ndarray]:
+        """Lazily load and cache grid coordinates array from CSV (or infer from raster)."""
+        if self._grid_coordinates_array is None:
+            if self.grid_coordinates_file is not None:
+                self._grid_coordinates_array = self.get_grid_coordinates_array()
+            else:
+                self._grid_coordinates_array = self._infer_grid_coordinates_from_raster()
+        return self._grid_coordinates_array
 
-    def process_df_projected(self):
-        """From population projection file if exists."""
-        if (self.urban_pop_proj_n is None) and (self.rural_pop_proj_n is None):
+    def _infer_grid_coordinates_from_raster(self) -> np.ndarray:
+        """Compute cell-center ``(XCoord, YCoord, FID)`` directly from the raster affine transform."""
+        rows, cols = self.raster_shape
+        t = self.raster_transform
+        r_idx = np.arange(rows, dtype=np.float64)
+        c_idx = np.arange(cols, dtype=np.float64)
+        cc, rr = np.meshgrid(c_idx, r_idx)
+        # Pixel center coordinates: transform * (col + 0.5, row + 0.5)
+        x = t.c + (cc + 0.5) * t.a + (rr + 0.5) * t.b
+        y = t.f + (cc + 0.5) * t.d + (rr + 0.5) * t.e
+        fids = np.arange(rows * cols, dtype=np.float64)
+        return np.column_stack([x.ravel(), y.ravel(), fids])
+
+    def process_df_projected(self) -> Optional[pd.DataFrame]:
+        """Load population projection CSV when provided and manual overrides are not set."""
+        if (
+            self._urban_pop_proj_n is None
+            and self._rural_pop_proj_n is None
+            and self._projected_population_file is not None
+        ):
             df = pd.read_csv(self.projected_population_file)
-
-            # make header lower case
             df.columns = [i.lower() for i in df.columns]
-
-            # make scenario column lower case
-            df['scenario'] = df['scenario'].str.lower()
-
+            if "scenario" in df.columns:
+                df["scenario"] = df["scenario"].astype(str).str.lower()
             return df
+        return None
 
-        else:
+    def set_output_directory(self) -> Optional[str]:
+        """Resolve output directory path; raise NotADirectoryError if path points to a file."""
+        directory = self._output_directory
+        if directory is None:
             return None
-
-    def set_output_directory(self):
-        """Validate output directory."""
-
-        if self.config is None:
-            return self.validate_directory(self._output_directory)
-        else:
-            key = self.validate_key(self.config, self.OUT_DIR_KEY)
-            return self.validate_directory(key)
+        if os.path.isfile(directory):
+            raise NotADirectoryError(
+                f"Output directory path points to an existing file: {directory}"
+            )
+        return directory
 
     @property
-    def historical_suitability_2darray(self):
-        """Read in historical suitability mask as an array"""
-
-        return utils.raster_to_array(self.historical_suitability_raster)
-
-    @property
-    def historical_suitability_array(self):
-        """Flatten historical suitability array."""
-
-        return self.historical_suitability_2darray.flatten()
+    def historical_suitability_2darray(self) -> np.ndarray:
+        """Cached 2D historical suitability mask array."""
+        return self.template_raster[0]
 
     @property
-    def df_indicies(self):
-        """Build data frame in the shape of the raster array."""
-
-        return utils.all_index_retriever(self.historical_suitability_2darray, ["row", "column"])
+    def historical_suitability_array(self) -> np.ndarray:
+        """Cached flattened 1D historical suitability mask array."""
+        return self.template_raster[1]
 
     @property
-    def one_dimension_indices_file(self):
-        """File that describe grid indices of points that fall within the state boundary."""
+    def df_indices(self) -> pd.DataFrame:
+        """Cached DataFrame mapping linear raster indices to (row, column)."""
+        if self._df_indices_cache is None:
+            self._df_indices_cache = utils.all_index_retriever(
+                self.historical_suitability_2darray, ["row", "column"]
+            )
+        return self._df_indices_cache
 
+    @property
+    def df_indicies(self) -> pd.DataFrame:
+        """Backwards-compatible alias for ``df_indices``."""
+        return self.df_indices
+
+    @property
+    def one_dimension_indices_file(self) -> Optional[str]:
+        """File describing flattened 1D grid indices within the target state boundary."""
         return self.validate_file(self._one_dimension_indices_file)
 
     @property
-    def one_dimension_indices(self):
-        """Grid indices for the state to an array."""
+    def one_dimension_indices(self) -> List[int]:
+        """Cached list of flattened 1D grid indices for the target state."""
+        if self._one_dimension_indices_cache is None:
+            idx_file = self.one_dimension_indices_file
+            if idx_file is None:
+                raise ValueError("`one_dimension_indices_file` must be provided.")
+            with open(idx_file, "r", encoding="utf-8") as fh:
+                self._one_dimension_indices_cache = json.load(fh)
+        return self._one_dimension_indices_cache
 
-        with open(self.one_dimension_indices_file, 'r') as r:
-            return simplejson.load(r)
-
-    def get_grid_coordinates_array(self):
-        """Grid coordinates to array."""
-
-        # return np.genfromtxt(self.grid_coordinates_file, delimiter=',', skip_header=1, usecols=(0, 1, 2), dtype=float)
+    def get_grid_coordinates_array(self) -> np.ndarray:
+        """Load grid coordinates CSV sorted by FID into an ``(N, 3)`` NumPy array."""
         df = pd.read_csv(self.grid_coordinates_file)
-        df.sort_values('FID', inplace=True)
-        df.set_index('FID', drop=False, inplace=True)
+        df = df.sort_values("FID").set_index("FID", drop=False)
         df.index.name = None
-        df = df[['XCoord', 'YCoord', 'FID']].copy()
-
+        df = df[["XCoord", "YCoord", "FID"]].copy()
         return df.values
 
-
     @property
-    def urban_pop_proj_n(self):
-        """Urban population projection count for the projected year being calculated.  These can be read from
-        the `projected_population_file` instead.
-
-        """
-
+    def urban_pop_proj_n(self) -> Optional[float]:
+        """Urban population projection count for the target projection year."""
         return self.validate_float(self._urban_pop_proj_n)
 
+    @urban_pop_proj_n.setter
+    def urban_pop_proj_n(self, value: Optional[float]) -> None:
+        self._urban_pop_proj_n = self.validate_float(value)
+
     @property
-    def rural_pop_proj_n(self):
-        """Rural population projection count for the projected year being calculated.  These can be read from
-        the `projected_population_file` instead.
-
-        """
-
+    def rural_pop_proj_n(self) -> Optional[float]:
+        """Rural population projection count for the target projection year."""
         return self.validate_float(self._rural_pop_proj_n)
 
+    @rural_pop_proj_n.setter
+    def rural_pop_proj_n(self, value: Optional[float]) -> None:
+        self._rural_pop_proj_n = self.validate_float(value)
+
     @property
-    def projected_population_file(self):
-        """Full path with file name and extension to a CSV file containing population projections per year
-        separated into urban and rural categories.
-
-        """
-
+    def projected_population_file(self) -> Optional[str]:
+        """Full path to projected population CSV file."""
         return self.validate_file(self._projected_population_file)
 
     @property
-    def config(self):
-        """Read the YAML config file object"""
-
-        if self._config_file is None:
-            return None
-
-        else:
-            with open(self._config_file, 'r') as yml:
-                return yaml.load(yml)
+    def config(self) -> Optional[Dict[str, Any]]:
+        """Cached YAML configuration dict (or None if no config file was given)."""
+        return self._config_cache
 
     @property
-    def template_raster(self):
-        """Generate template raster specifications.
+    def template_raster(
+        self,
+    ) -> Tuple[np.ndarray, np.ndarray, int, int, Dict[str, Any]]:
+        """Cached template raster tuple: ``(array2d, array1d, rows, cols, profile)``."""
+        if self._template_raster_cache is None:
+            with rasterio.open(self.historical_suitability_raster) as src_raster:
+                profile = src_raster.profile.copy()
+                if not profile.get("tiled", False):
+                    profile.pop("blockxsize", None)
+                array2d = src_raster.read(1)
+                row_count, col_count = array2d.shape
+                array1d = array2d.flatten()
+            self._template_raster_cache = (
+                array2d,
+                array1d,
+                row_count,
+                col_count,
+                profile,
+            )
+        return self._template_raster_cache
 
-        :return:                        [0] 2D array of template raster values
-                                        [1] 1D flattened array
-                                        [2] row count
-                                        [3] column count
-                                        [4] profile
+    def validate_parameter(self, param: Any, key: str) -> Optional[float]:
+        """Validate parameter type and range; returns None if unset (e.g. calibration)."""
+        val = param
+        if val is None and self.config is not None:
+            val = self.validate_key(self.config, key)
+        if val is None:
+            return None
+        is_float = self.validate_float(val)
+        return self.validate_range(is_float)
 
-        """
-
-        with rasterio.open(self.historical_suitability_raster) as src_raster:
-            profile = src_raster.profile
-            array2d = src_raster.read(1)
-            row_count = array2d.shape[0]
-            col_count = array2d.shape[1]
-            array1d = array2d.flatten()
-
-        return array2d, array1d, row_count, col_count, profile
-
-    def validate_parameter(self, param, key):
-        """Validate parameter existence and range.
-
-        :param param:               Parameter value
-        :type param:                float
-
-        :param key:                 Configuration key from YAML file
-        :type key:                  str
-
-        :return:                    int; parameter
-
-        """
-
-        if self.config is None:
-            is_float = self.validate_float(param)
-            return self.validate_range(is_float)
-        else:
-            is_key = self.validate_key(self.config, key)
-            is_float = self.validate_float(is_key)
-            return self.validate_range(is_float)
-
-    def validate_range(self, value):
-        """Ensure value falls within an acceptable range."""
-
-        if (value >= self.MIN_PARAM_VALUE) and (value <= self.MAX_PARAM_VALUE):
+    def validate_range(self, value: Optional[float]) -> Optional[float]:
+        """Ensure a non-None float falls within ``[MIN_PARAM_VALUE, MAX_PARAM_VALUE]``."""
+        if value is None:
+            return None
+        if self.MIN_PARAM_VALUE <= value <= self.MAX_PARAM_VALUE:
             return value
-        else:
-            raise ValueError(f"Parameter value '{value}' is not within the valid range of {self.MIN_PARAM_VALUE} - {self.MAX_PARAM_VALUE}.")
+        raise ValueError(
+            f"Parameter value '{value}' is not within the valid range of "
+            f"{self.MIN_PARAM_VALUE} - {self.MAX_PARAM_VALUE}."
+        )
 
     @staticmethod
-    def validate_float(val):
-        """Ensure parameter value is type float"""
-
-        if val is not None:
-            try:
-                return float(val)
-            except TypeError:
-                raise TypeError(f"Parameter value '{val}' is not a float.")
-        else:
+    def validate_float(val: Any) -> Optional[float]:
+        """Ensure parameter value can be converted to float."""
+        if val is None:
             return None
-
-    @staticmethod
-    def validate_directory(directory):
-        """Validate directory to ensure it exists.
-
-        :param directory:                       Full path to the target directory.
-        :type directory:                        str
-
-        :return:                                Full path of a valid directory
-
-        """
-        if (directory is not None) and (os.path.isdir(directory)):
-            return directory
-        elif (directory is not None) and (os.path.isdir(directory is False)):
-            raise NotADirectoryError(f"Directory: {directory} does not exist.")
-        else:
-            return None
-
-    @staticmethod
-    def validate_file(file):
-        """Validate file to ensure it exists.
-
-        :param file:                            Full path to the target file.
-        :type file:                             str
-
-        :return:                                Full path of a valid file
-
-        """
-        if (file is not None) and (os.path.isfile(file)):
-            return file
-        elif (file is not None) and (os.path.isfile(file) is False):
-            raise FileNotFoundError(f"File: {file} does not exist.")
-        else:
-            return None
-
-    def validate_step(self, step, key):
-        """Validate step existence and value.
-
-        :param step:                Time step value
-        :type step:                 int
-
-        :param key:                 Configuration key from YAML file
-        :type key:                  str
-
-        :return:                    int; time step
-
-        """
-
-        if self.config is None:
-            return self.validate_int(step)
-        else:
-            is_key = self.validate_key(self.config, key)
-            return self.validate_int(is_key)
-
-    @staticmethod
-    def validate_int(n):
-        """Ensure time step is type int"""
-
-        if n is not None:
-            try:
-                return int(n)
-            except TypeError:
-                raise TypeError(f"Value '{n}' is not an integer.")
-        else:
-            return None
-
-    @staticmethod
-    def validate_key(yaml_object, key):
-        """Check to see if key is in YAML file, if not return None.
-
-        :param yaml_object:                     YAML object for the configuration file
-
-        :param key:                             Target key name from the configuration file.
-        :type key:                              str
-
-        :return:                                Value from configuration file matching the key. If no key present,
-                                                return None.
-        """
         try:
-            return yaml_object[key]
-        except KeyError:
-            return None
+            return float(val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Parameter value '{val}' is not a valid float.") from exc
 
     @staticmethod
-    def get_yaml(config_file):
-        """Read the YAML config file
+    def validate_directory(directory: Optional[str]) -> Optional[str]:
+        """Validate that a non-None directory path exists on disk."""
+        if directory is None:
+            return None
+        if os.path.isdir(directory):
+            return directory
+        raise NotADirectoryError(f"Directory: {directory} does not exist.")
 
-        :param config_file:         Full path with file name and extension to the input config.yml file
+    @staticmethod
+    def validate_file(file: Optional[str]) -> Optional[str]:
+        """Validate that a non-None file path exists on disk."""
+        if file is None:
+            return None
+        if os.path.isfile(file):
+            return file
+        raise FileNotFoundError(f"File: {file} does not exist.")
 
-        :return:                    YAML config object
+    def validate_step(self, step: Any, key: str) -> Optional[int]:
+        """Validate step year existence and integer value."""
+        val = step
+        if val is None and self.config is not None:
+            val = self.validate_key(self.config, key)
+        return self.validate_int(val)
 
-        """
-        with open(config_file, 'r') as yml:
-            return yaml.load(yml)
+    @staticmethod
+    def validate_int(n: Any) -> Optional[int]:
+        """Ensure time step can be converted to int."""
+        if n is None:
+            return None
+        try:
+            return int(n)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Value '{n}' is not a valid integer.") from exc
+
+    @staticmethod
+    def validate_key(yaml_object: Dict[str, Any], key: str) -> Any:
+        """Return value for ``key`` in YAML dict, or None if missing."""
+        return yaml_object.get(key)
+
+    @staticmethod
+    def get_yaml(config_file: str) -> Dict[str, Any]:
+        """Safely read a YAML configuration file using ``yaml.safe_load``."""
+        with open(config_file, "r", encoding="utf-8") as yml:
+            data = yaml.safe_load(yml)
+        return data if isinstance(data, dict) else {}

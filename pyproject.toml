@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "population_gravity"
+version = "1.2.0"
+description = "A model to downscale state-level urban and rural populations to a 1 km grid"
+readme = "README.md"
+license = "BSD-2-Clause"
+requires-python = ">=3.10"
+authors = [
+    {name = "Hamidreza Zoraghein", email = "hzoraghein@popcouncil.org"},
+    {name = "Chris R. Vernon", email = "chris.vernon@pnnl.gov"},
+]
+dependencies = [
+    "rasterio>=1.3.0",
+    "numpy>=1.24.0",
+    "pandas>=2.0.0",
+    "scipy>=1.10.0",
+    "PyYAML>=6.0",
+    "simplejson>=3.17.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/IMMM-SFA/population_gravity"
+Repository = "https://github.com/IMMM-SFA/population_gravity"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["population_gravity*"]
+
+[tool.setuptools.package-data]
+population_gravity = [
+    "data/*.csv",
+    "tests/data/comp_data/*",
+    "tests/data/inputs/*",
+]
