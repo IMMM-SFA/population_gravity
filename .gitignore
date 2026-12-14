@@ -115,3 +115,6 @@ venv.bak/
 
 # benchmark generated runs (keep benchmarks/baselines/ tracked)
 benchmarks/runs/
+
+# notebook generated outputs
+notebooks/pipeline_outputs/
