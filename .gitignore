@@ -118,3 +118,7 @@ benchmarks/runs/
 
 # notebook generated outputs
 notebooks/pipeline_outputs/
+notebooks/sa_outputs/
+
+# local implementation plans (ignored by git, readable by local tools)
+.plans/

@@ -31,13 +31,17 @@ and the state-level model code used in that publication can be found here:
 
 
 ## Getting Started
-The `population_gravity` package requires **Python 3.10+**.
+The `population_gravity` package requires **Python 3.10+** (tested on Python 3.11–3.13).
 
 ### Step 1:
 Install `population_gravity` locally or directly from GitHub:
 
 ```bash
 python -m pip install -e .
+# Include optional Global Sensitivity Analysis & notebook dependencies:
+python -m pip install -e ".[sa]"
+# Include test dependencies (or both):
+python -m pip install -e ".[dev,sa]"
 # or directly from GitHub:
 python -m pip install "git+https://github.com/IMMM-SFA/population_gravity.git@main"
 ```
@@ -113,7 +117,7 @@ Users can update variable argument values after model initialization.  The follo
 - `kernel_distance_meters`
 
 ### YAML configuration file option (e.g., config.yml)
-Arguments can be passed into the `Model` class using a YAML configuration file as well (see **Example 1**):
+Arguments can be passed into the `Model` class using a YAML configuration file (`config_file`) or as keyword arguments (see **Example 1**).
 
 ### Generate calibration parameters
 If the calibration has not yet been conducted, follow **Example 2** to generate calibration parameters for a target state.
@@ -158,7 +162,7 @@ run = Model(grid_coordinates_file='<Full path with file name and extension to th
 run.downscale()
 ```
 
-### Example 3:  Calibrate downscaling parameters for a target state via script
+### Example 2:  Calibrate downscaling parameters for a target state via script
 ```python
 from population_gravity import Model
 
@@ -212,3 +216,22 @@ python benchmarks/run_diagnostics.py
 ```
 
 See [docs/DIAGNOSTIC_REPORT.md](docs/DIAGNOSTIC_REPORT.md) for baseline accuracy tables and detailed engineering/scientific notes.
+
+## Global Sensitivity Analysis (`population_gravity.sa`)
+The optional `population_gravity.sa` subpackage provides a parallel, checkpointed Global Sensitivity Analysis (GSA) suite operating in v2 scientific mode (`legacy_compat=False`, `pop_min_threshold=1e-2`). It evaluates a 9-factor design across gravity parameters (`alpha_urban`, `beta_urban`, `alpha_rural`, `beta_rural`), neighborhood radius (`kernel_distance_km`), demographic forcing (`urban_decadal_rate`, `rural_decadal_rate`), topographic/land-use mask strength (`mask_strength`), and neighbor buffer scaling (`buffer_pop_mult`).
+
+```bash
+# Install GSA dependencies
+python -m pip install -e ".[sa]"
+
+# Run multi-state GSA across all 8 target states (N = 512 Sobol base draws, 12 workers)
+POPGRAV_DATA_DIR=/path/to/zoraghein-oneill_population_gravity_inputs_outputs \
+  python -m population_gravity.sa --states all --N 512 --workers 12
+```
+
+Supported outputs include Saltelli/Sobol (`S1`, `S2`, `ST`, `H3+`, bootstrap 95% CIs), Morris elementary effects, Borgonovo $\delta$, 10 spatial metric families (23 scalar metrics per decade), native 1 km ensemble uncertainty maps, 5/10 km tile-level spatial Sobol maps, and Spatial PCA (EOF1–EOF5) generalized multivariate Sobol indices. See [docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md](docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md) for methodology, verification results, and findings.
+
+## Notebooks
+Interactive walkthroughs are provided in `notebooks/`:
+- [`notebooks/full_population_pipeline.ipynb`](notebooks/full_population_pipeline.ipynb): End-to-end calibration (`2000 → 2010`), single-step suitability inspection (`2010 → 2020`), and multi-decade downscaling (`2020 → 2100`) with inter-decade neighbor mosaicking and validation.
+- [`notebooks/global_sensitivity_analysis.ipynb`](notebooks/global_sensitivity_analysis.ipynb): Multi-state Global Sensitivity Analysis and spatial uncertainty walkthrough across 8 U.S. states (`VT`, `DE`, `WV`, `HI`, `VA`, `FL`, `CA`, `WA`).
