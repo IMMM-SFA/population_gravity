@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-16
+
+### Added
+- **Global Sensitivity Analysis Subpackage (`population_gravity.sa`):**
+  - Added reusable parallel GSA package (`__init__.py`, `__main__.py`, `problem.py`, `engine.py`, `metrics.py`, `runner.py`, `plotting.py`) supporting CLI execution (`python -m population_gravity.sa ...`) and Python APIs (`run_state_gsa`, `run_multi_state_gsa`, `load_state_results`).
+  - Implemented 9-factor Saltelli/Sobol (`S1`, `S2`, `ST`, `H3+`, bootstrap 95% CIs, sub-sample convergence), Morris elementary effects, SALib 1.5/1.6-compatible Borgonovo delta, 10 spatial distribution metric families (23 scalar metrics per decade), streaming 1 km spatial ensemble uncertainty maps & Lorenz/Zipf envelopes, 5/10 km tile-level vectorized Jansen Sobol maps, and Spatial PCA (EOF1–EOF5) generalized multivariate Sobol indices.
+  - Added mathematically exact v2 GSA accelerator (`population_gravity/sa/engine.py`) with dynamic active-population bounding-box cropping, cached 100 km kernels with exact `beta > 0` truncation, and Parseval-bounded `rfft2` (`5.2×–11.85×` speedup across 8 target U.S. states).
+- **Interactive Notebooks & GSA Documentation:**
+  - Added end-to-end pipeline notebook [`notebooks/full_population_pipeline.ipynb`](notebooks/full_population_pipeline.ipynb) covering historical calibration (`2000 → 2010`), single-step suitability inspection (`2010 → 2020`), and multi-decade projections (`2020 → 2100`) with neighbor mosaicking.
+  - Added multi-state Global Sensitivity Analysis walkthrough notebook [`notebooks/global_sensitivity_analysis.ipynb`](notebooks/global_sensitivity_analysis.ipynb), technical walkthrough [`docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md`](docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md), and showcase figures under `docs/figures/`.
+- **Test Coverage:**
+  - Added 6 GSA unit and integration tests in `population_gravity/tests/test_sensitivity.py` (20 total tests passing).
+
+### Changed
+- Added `[sa]` optional dependency extra in `pyproject.toml` (`SALib`, `matplotlib`, `seaborn`, `pyarrow`, `tqdm`, `ipykernel`, `jupyter`, `nbconvert`).
+- Expanded `.github/workflows/build.yml` CI matrix to Python `3.11`, `3.12`, and `3.13` with `pip install -e ".[dev,sa]"`.
+- Updated `.gitignore` to ignore generated notebook outputs (`notebooks/pipeline_outputs/`, `notebooks/sa_outputs/`) and `.plans/`.
+- Updated `README.md` with `[sa]` installation instructions, `population_gravity.sa` usage, and notebook links.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
@@ -76,7 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Installation bug fixes in `setup.py`.
 
-[Unreleased]: https://github.com/IMMM-SFA/population_gravity/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/IMMM-SFA/population_gravity/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/IMMM-SFA/population_gravity/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.0.4...v1.1.0
