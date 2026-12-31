@@ -1,4 +1,4 @@
-"""9-factor SALib problem specification, state metadata, and sampling utilities."""
+"""Factors, states, decades and sampling for the global sensitivity analysis."""
 
 from __future__ import annotations
 
@@ -10,7 +10,29 @@ import numpy as np
 
 @dataclass(frozen=True)
 class FactorSpec:
-    """Metadata describing one input factor in the Global Sensitivity Analysis."""
+    """Description of one input factor in the sensitivity analysis.
+
+    Attributes
+    ----------
+    name : str
+        Factor name, as used in result tables.
+    symbol : str
+        Mathematical symbol in LaTeX.
+    short_label : str
+        Short label for figures.
+    label : str
+        Full label for figures.
+    bounds : tuple of float
+        ``(lower, upper)`` limits of the uniform sampling distribution.
+    units : str
+        Units of the factor.
+    color : str
+        Hex color used for the factor in figures.
+    group : str
+        Group the factor belongs to.
+    description : str
+        What the factor does in the model.
+    """
 
     name: str
     symbol: str
@@ -230,7 +252,18 @@ def _require_salib() -> None:
 
 
 def build_sa_problem(factors: Sequence[FactorSpec] = FACTOR_SPECS) -> Dict[str, Any]:
-    """Return a SALib-compatible problem dictionary for the 9-factor GSA."""
+    """Build the SALib problem dictionary.
+
+    Parameters
+    ----------
+    factors
+        Factors to include, in sample-column order.
+
+    Returns
+    -------
+    dict
+        ``num_vars``, ``names`` and ``bounds``, as SALib expects.
+    """
     return {
         "num_vars": len(factors),
         "names": [f.name for f in factors],
@@ -245,22 +278,31 @@ def generate_sobol_samples(
     scramble: bool = True,
     problem: Dict[str, Any] | None = None,
 ) -> np.ndarray:
-    """Generate a Saltelli/Sobol quasi-Monte Carlo sample matrix.
+    """Generate a Saltelli sample from a scrambled Sobol sequence.
 
     Parameters
     ----------
-    N:
-        Base Sobol sample size (should be a power of 2, e.g. 64, 256, 512).
-        Total evaluations equal ``N * (2D + 2)`` when ``calc_second_order=True``
-        (``20 * N`` for ``D = 9``).
-    seed:
-        Deterministic random seed for Owen scrambling.
-    calc_second_order:
-        Whether to include ``BA`` blocks required for explicit second-order ``S2`` indices.
-    scramble:
-        Use Owen-scrambled Sobol sequence (recommended in SALib >= 1.5).
-    problem:
-        Optional SALib problem dictionary (defaults to the 9-factor problem).
+    N
+        Base sample size. Use a power of two.
+    seed
+        Random seed for scrambling.
+    calc_second_order
+        Include the extra rows needed for second-order indices. This gives
+        ``N * (2 * D + 2)`` rows for ``D`` factors instead of ``N * (D + 2)``.
+    scramble
+        Apply Owen scrambling.
+    problem
+        SALib problem dictionary. Defaults to the nine-factor problem.
+
+    Returns
+    -------
+    numpy.ndarray
+        Samples of shape ``(rows, D)``.
+
+    Raises
+    ------
+    ImportError
+        If SALib is not installed.
     """
     _require_salib()
     from SALib.sample import sobol as sobol_sample
@@ -284,7 +326,29 @@ def generate_morris_samples(
     seed: int = 2026,
     problem: Dict[str, Any] | None = None,
 ) -> np.ndarray:
-    """Generate Morris elementary-effects trajectory samples (``r * (D + 1)`` runs)."""
+    """Generate Morris trajectories.
+
+    Parameters
+    ----------
+    r
+        Number of trajectories. Each has ``D + 1`` rows for ``D`` factors.
+    num_levels
+        Number of grid levels per factor.
+    seed
+        Random seed.
+    problem
+        SALib problem dictionary. Defaults to the nine-factor problem.
+
+    Returns
+    -------
+    numpy.ndarray
+        Samples of shape ``(r * (D + 1), D)``.
+
+    Raises
+    ------
+    ImportError
+        If SALib is not installed.
+    """
     _require_salib()
     from SALib.sample import morris as morris_sample
 
@@ -301,7 +365,24 @@ def generate_morris_samples(
 
 
 def saltelli_base_indices(n_total: int, D: int, calc_second_order: bool = True) -> Tuple[np.ndarray, np.ndarray]:
-    """Return index arrays for the independent ``A`` and ``B`` Sobol base blocks."""
+    """Locate the independent A and B rows in a Saltelli sample.
+
+    Parameters
+    ----------
+    n_total
+        Number of rows in the sample.
+    D
+        Number of factors.
+    calc_second_order
+        Whether the sample includes second-order rows.
+
+    Returns
+    -------
+    idx_a : numpy.ndarray
+        Row numbers of the A matrix.
+    idx_b : numpy.ndarray
+        Row numbers of the B matrix.
+    """
     step = 2 * D + 2 if calc_second_order else D + 2
     idx_a = np.arange(0, n_total, step, dtype=np.int64)
     idx_b = np.arange(step - 1, n_total, step, dtype=np.int64)

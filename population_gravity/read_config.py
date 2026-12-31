@@ -1,10 +1,6 @@
-"""
-Configuration reader for the population_gravity model.
+"""Configuration reader: resolve, validate and cache model inputs.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
@@ -12,7 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -23,11 +19,34 @@ import population_gravity.downscale_utilities as utils
 
 
 class ReadConfig:
-    """Read configuration data either from a YAML file or keyword arguments.
+    """Resolve, validate and cache the settings and inputs for a run.
 
-    Keyword arguments take precedence over YAML values when both are supplied.
-    Heavy disk resources (template raster, suitability mask, within-state indices,
-    and optional coordinate CSV) are lazily cached to avoid redundant I/O.
+    Accepts exactly the same arguments as ``Model``, which documents each one. Keyword
+    arguments take precedence over values in ``config_file``, which take precedence over
+    the built-in defaults. The template raster, state indices and grid coordinates are read on first use and then cached.
+
+    Attributes
+    ----------
+    MAX_PARAM_VALUE : float
+        Largest accepted ``alpha`` or ``beta``.
+    MIN_PARAM_VALUE : float
+        Smallest accepted ``alpha`` or ``beta``.
+    DEFAULT_V2_POP_MIN_THRESHOLD : float
+        ``pop_min_threshold`` used in v2 mode when none is given.
+    metadata : dict
+        Rasterio metadata of the suitability raster.
+    bbox : numpy.ndarray
+        Bounds of the suitability raster as ``[left, bottom, right, top]``.
+    raster_transform : affine.Affine
+        Affine transform of the suitability raster.
+    raster_res : tuple of float
+        Cell size of the suitability raster as ``(x, y)``, in CRS units.
+    raster_shape : tuple of int
+        Shape of the suitability raster as ``(rows, columns)``.
+    df_projected : pandas.DataFrame or None
+        Projection table with lowercase column names, or ``None`` when it is not used.
+    logfile : str or None
+        Path of the log file.
     """
 
     DATETIME_FORMAT = "%Y-%m-%d_%Hh%Mm%Ss"
@@ -70,29 +89,29 @@ class ReadConfig:
         calibration_urban_year_two_raster: Optional[str] = None,
         calibration_rural_year_one_raster: Optional[str] = None,
         calibration_rural_year_two_raster: Optional[str] = None,
-        kernel_distance_meters: Optional[float] = 100000.0,
-        write_raster: bool = True,
-        write_csv: bool = False,
-        write_array1d: bool = False,
-        write_array2d: bool = False,
-        run_number: Any = "",
-        write_logfile: bool = True,
-        compress_csv: bool = True,
-        output_total: bool = True,
-        write_suitability: bool = False,
-        pass_one_alpha_upper: float = 1.0,
-        pass_one_alpha_lower: float = -1.0,
-        pass_one_beta_upper: float = 1.0,
-        pass_one_beta_lower: float = 0.0,
-        pass_two_alpha_upper: float = 2.0,
-        pass_two_alpha_lower: float = -2.0,
-        pass_two_beta_upper: float = 2.0,
-        pass_two_beta_lower: float = -0.5,
-        brute_n_alphas: int = 10,
-        brute_n_betas: int = 5,
-        legacy_compat: bool = True,
+        kernel_distance_meters: Optional[float] = None,
+        write_raster: Optional[bool] = None,
+        write_csv: Optional[bool] = None,
+        write_array1d: Optional[bool] = None,
+        write_array2d: Optional[bool] = None,
+        run_number: Optional[Union[int, str]] = None,
+        write_logfile: Optional[bool] = None,
+        compress_csv: Optional[bool] = None,
+        output_total: Optional[bool] = None,
+        write_suitability: Optional[bool] = None,
+        pass_one_alpha_upper: Optional[float] = None,
+        pass_one_alpha_lower: Optional[float] = None,
+        pass_one_beta_upper: Optional[float] = None,
+        pass_one_beta_lower: Optional[float] = None,
+        pass_two_alpha_upper: Optional[float] = None,
+        pass_two_alpha_lower: Optional[float] = None,
+        pass_two_beta_upper: Optional[float] = None,
+        pass_two_beta_lower: Optional[float] = None,
+        brute_n_alphas: Optional[int] = None,
+        brute_n_betas: Optional[int] = None,
+        legacy_compat: Optional[bool] = None,
         pop_min_threshold: Optional[float] = None,
-        optimizer_method: str = "SLSQP",
+        optimizer_method: Optional[str] = None,
     ) -> None:
         self._config_file = config_file
         self._config_cache: Optional[Dict[str, Any]] = None
@@ -103,7 +122,7 @@ class ReadConfig:
         def _resolve(arg_val: Any, key: str, default: Any = None) -> Any:
             if arg_val is not None:
                 return arg_val
-            if self._config_cache is not None and key in self._config_cache:
+            if self._config_cache is not None and self._config_cache.get(key) is not None:
                 return self._config_cache[key]
             return default
 
@@ -268,7 +287,7 @@ class ReadConfig:
 
     @property
     def alpha_urban(self) -> Optional[float]:
-        """Alpha urban parameter for model."""
+        """Urban returns-to-scale exponent. Validated when read or set."""
         return self.validate_parameter(self._alpha_urban, "alpha_urban")
 
     @alpha_urban.setter
@@ -277,7 +296,7 @@ class ReadConfig:
 
     @property
     def alpha_rural(self) -> Optional[float]:
-        """Alpha rural parameter for model."""
+        """Rural returns-to-scale exponent. Validated when read or set."""
         return self.validate_parameter(self._alpha_rural, "alpha_rural")
 
     @alpha_rural.setter
@@ -286,7 +305,7 @@ class ReadConfig:
 
     @property
     def beta_urban(self) -> Optional[float]:
-        """Beta urban parameter for model."""
+        """Urban distance-decay rate per kilometre. Validated when read or set."""
         return self.validate_parameter(self._beta_urban, "beta_urban")
 
     @beta_urban.setter
@@ -295,7 +314,7 @@ class ReadConfig:
 
     @property
     def beta_rural(self) -> Optional[float]:
-        """Beta rural parameter for model."""
+        """Rural distance-decay rate per kilometre. Validated when read or set."""
         return self.validate_parameter(self._beta_rural, "beta_rural")
 
     @beta_rural.setter
@@ -304,7 +323,7 @@ class ReadConfig:
 
     @property
     def kernel_distance_meters(self) -> Optional[float]:
-        """Distance kernel in meters; default 100,000 meters."""
+        """Neighborhood radius in metres."""
         return self.validate_float(self._kernel_distance_meters)
 
     @kernel_distance_meters.setter
@@ -313,7 +332,7 @@ class ReadConfig:
 
     @property
     def grid_coordinates_array(self) -> Optional[np.ndarray]:
-        """Lazily load and cache grid coordinates array from CSV (or infer from raster)."""
+        """Cell-center coordinates as an ``(N, 3)`` array of x, y and FID, read from CSV or derived from the raster."""
         if self._grid_coordinates_array is None:
             if self.grid_coordinates_file is not None:
                 self._grid_coordinates_array = self.get_grid_coordinates_array()
@@ -335,7 +354,14 @@ class ReadConfig:
         return np.column_stack([x.ravel(), y.ravel(), fids])
 
     def process_df_projected(self) -> Optional[pd.DataFrame]:
-        """Load population projection CSV when provided and manual overrides are not set."""
+        """Load the projection CSV unless a population total was supplied directly.
+
+        Returns
+        -------
+        pandas.DataFrame or None
+            Table with lowercase column names and scenario values, or ``None`` if no file was
+            given or either ``urban_pop_proj_n`` or ``rural_pop_proj_n`` is set.
+        """
         if (
             self._urban_pop_proj_n is None
             and self._rural_pop_proj_n is None
@@ -349,7 +375,18 @@ class ReadConfig:
         return None
 
     def set_output_directory(self) -> Optional[str]:
-        """Resolve output directory path; raise NotADirectoryError if path points to a file."""
+        """Check the output directory path without creating it.
+
+        Returns
+        -------
+        str or None
+            The configured path, or ``None`` if unset.
+
+        Raises
+        ------
+        NotADirectoryError
+            If the path is an existing file.
+        """
         directory = self._output_directory
         if directory is None:
             return None
@@ -361,17 +398,17 @@ class ReadConfig:
 
     @property
     def historical_suitability_2darray(self) -> np.ndarray:
-        """Cached 2D historical suitability mask array."""
+        """Suitability raster values as a 2D array."""
         return self.template_raster[0]
 
     @property
     def historical_suitability_array(self) -> np.ndarray:
-        """Cached flattened 1D historical suitability mask array."""
+        """Suitability raster values flattened in row-major order."""
         return self.template_raster[1]
 
     @property
     def df_indices(self) -> pd.DataFrame:
-        """Cached DataFrame mapping linear raster indices to (row, column)."""
+        """Table mapping each flattened raster index to its row and column."""
         if self._df_indices_cache is None:
             self._df_indices_cache = utils.all_index_retriever(
                 self.historical_suitability_2darray, ["row", "column"]
@@ -380,17 +417,17 @@ class ReadConfig:
 
     @property
     def df_indicies(self) -> pd.DataFrame:
-        """Backwards-compatible alias for ``df_indices``."""
+        """Alias of ``df_indices``, kept for backwards compatibility."""
         return self.df_indices
 
     @property
     def one_dimension_indices_file(self) -> Optional[str]:
-        """File describing flattened 1D grid indices within the target state boundary."""
+        """Path of the state index file. Raises ``FileNotFoundError`` if it does not exist."""
         return self.validate_file(self._one_dimension_indices_file)
 
     @property
     def one_dimension_indices(self) -> List[int]:
-        """Cached list of flattened 1D grid indices for the target state."""
+        """Flattened raster indices of the cells inside the target state, in file order."""
         if self._one_dimension_indices_cache is None:
             idx_file = self.one_dimension_indices_file
             if idx_file is None:
@@ -400,7 +437,13 @@ class ReadConfig:
         return self._one_dimension_indices_cache
 
     def get_grid_coordinates_array(self) -> np.ndarray:
-        """Load grid coordinates CSV sorted by FID into an ``(N, 3)`` NumPy array."""
+        """Load the grid coordinates CSV, sorted by ``FID``.
+
+        Returns
+        -------
+        numpy.ndarray
+            Array of shape ``(N, 3)`` with x, y and FID columns.
+        """
         df = pd.read_csv(self.grid_coordinates_file)
         df = df.sort_values("FID").set_index("FID", drop=False)
         df.index.name = None
@@ -409,7 +452,7 @@ class ReadConfig:
 
     @property
     def urban_pop_proj_n(self) -> Optional[float]:
-        """Urban population projection count for the target projection year."""
+        """Projected state urban population for the target year."""
         return self.validate_float(self._urban_pop_proj_n)
 
     @urban_pop_proj_n.setter
@@ -418,7 +461,7 @@ class ReadConfig:
 
     @property
     def rural_pop_proj_n(self) -> Optional[float]:
-        """Rural population projection count for the target projection year."""
+        """Projected state rural population for the target year."""
         return self.validate_float(self._rural_pop_proj_n)
 
     @rural_pop_proj_n.setter
@@ -427,19 +470,19 @@ class ReadConfig:
 
     @property
     def projected_population_file(self) -> Optional[str]:
-        """Full path to projected population CSV file."""
+        """Path of the projection CSV. Raises ``FileNotFoundError`` if it does not exist."""
         return self.validate_file(self._projected_population_file)
 
     @property
     def config(self) -> Optional[Dict[str, Any]]:
-        """Cached YAML configuration dict (or None if no config file was given)."""
+        """Parsed YAML configuration, or ``None`` if no file was given."""
         return self._config_cache
 
     @property
     def template_raster(
         self,
     ) -> Tuple[np.ndarray, np.ndarray, int, int, Dict[str, Any]]:
-        """Cached template raster tuple: ``(array2d, array1d, rows, cols, profile)``."""
+        """Suitability raster as ``(array2d, array1d, rows, cols, profile)``, used as the template for outputs."""
         if self._template_raster_cache is None:
             with rasterio.open(self.historical_suitability_raster) as src_raster:
                 profile = src_raster.profile.copy()
@@ -458,7 +501,25 @@ class ReadConfig:
         return self._template_raster_cache
 
     def validate_parameter(self, param: Any, key: str) -> Optional[float]:
-        """Validate parameter type and range; returns None if unset (e.g. calibration)."""
+        """Validate an ``alpha`` or ``beta`` value, falling back to the YAML file.
+
+        Parameters
+        ----------
+        param
+            Value to check, or ``None`` to look it up in the YAML configuration.
+        key
+            Name of the parameter in the YAML configuration.
+
+        Returns
+        -------
+        float or None
+            The validated value, or ``None`` if it is not set anywhere.
+
+        Raises
+        ------
+        ValueError
+            If the value is not a number or is out of range.
+        """
         val = param
         if val is None and self.config is not None:
             val = self.validate_key(self.config, key)
@@ -468,7 +529,23 @@ class ReadConfig:
         return self.validate_range(is_float)
 
     def validate_range(self, value: Optional[float]) -> Optional[float]:
-        """Ensure a non-None float falls within ``[MIN_PARAM_VALUE, MAX_PARAM_VALUE]``."""
+        """Check that a value lies between ``MIN_PARAM_VALUE`` and ``MAX_PARAM_VALUE``.
+
+        Parameters
+        ----------
+        value
+            Value to check. ``None`` passes through.
+
+        Returns
+        -------
+        float or None
+            The value unchanged.
+
+        Raises
+        ------
+        ValueError
+            If the value is out of range.
+        """
         if value is None:
             return None
         if self.MIN_PARAM_VALUE <= value <= self.MAX_PARAM_VALUE:
@@ -480,7 +557,23 @@ class ReadConfig:
 
     @staticmethod
     def validate_float(val: Any) -> Optional[float]:
-        """Ensure parameter value can be converted to float."""
+        """Convert a value to ``float``.
+
+        Parameters
+        ----------
+        val
+            Value to convert. ``None`` passes through.
+
+        Returns
+        -------
+        float or None
+            The converted value.
+
+        Raises
+        ------
+        ValueError
+            If the value cannot be converted.
+        """
         if val is None:
             return None
         try:
@@ -490,7 +583,23 @@ class ReadConfig:
 
     @staticmethod
     def validate_directory(directory: Optional[str]) -> Optional[str]:
-        """Validate that a non-None directory path exists on disk."""
+        """Check that a directory exists.
+
+        Parameters
+        ----------
+        directory
+            Path to check. ``None`` passes through.
+
+        Returns
+        -------
+        str or None
+            The path unchanged.
+
+        Raises
+        ------
+        NotADirectoryError
+            If the directory does not exist.
+        """
         if directory is None:
             return None
         if os.path.isdir(directory):
@@ -499,7 +608,23 @@ class ReadConfig:
 
     @staticmethod
     def validate_file(file: Optional[str]) -> Optional[str]:
-        """Validate that a non-None file path exists on disk."""
+        """Check that a file exists.
+
+        Parameters
+        ----------
+        file
+            Path to check. ``None`` passes through.
+
+        Returns
+        -------
+        str or None
+            The path unchanged.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the file does not exist.
+        """
         if file is None:
             return None
         if os.path.isfile(file):
@@ -507,7 +632,25 @@ class ReadConfig:
         raise FileNotFoundError(f"File: {file} does not exist.")
 
     def validate_step(self, step: Any, key: str) -> Optional[int]:
-        """Validate step year existence and integer value."""
+        """Validate a year, falling back to the YAML file.
+
+        Parameters
+        ----------
+        step
+            Year to check, or ``None`` to look it up in the YAML configuration.
+        key
+            Name of the setting in the YAML configuration.
+
+        Returns
+        -------
+        int or None
+            The year, or ``None`` if it is not set anywhere.
+
+        Raises
+        ------
+        ValueError
+            If the value cannot be converted to an integer.
+        """
         val = step
         if val is None and self.config is not None:
             val = self.validate_key(self.config, key)
@@ -515,7 +658,23 @@ class ReadConfig:
 
     @staticmethod
     def validate_int(n: Any) -> Optional[int]:
-        """Ensure time step can be converted to int."""
+        """Convert a value to ``int``.
+
+        Parameters
+        ----------
+        n
+            Value to convert. ``None`` passes through.
+
+        Returns
+        -------
+        int or None
+            The converted value.
+
+        Raises
+        ------
+        ValueError
+            If the value cannot be converted.
+        """
         if n is None:
             return None
         try:
@@ -525,12 +684,36 @@ class ReadConfig:
 
     @staticmethod
     def validate_key(yaml_object: Dict[str, Any], key: str) -> Any:
-        """Return value for ``key`` in YAML dict, or None if missing."""
+        """Look up a key in a parsed YAML configuration.
+
+        Parameters
+        ----------
+        yaml_object
+            Parsed YAML mapping.
+        key
+            Key to look up.
+
+        Returns
+        -------
+        Any
+            The value, or ``None`` if the key is missing.
+        """
         return yaml_object.get(key)
 
     @staticmethod
     def get_yaml(config_file: str) -> Dict[str, Any]:
-        """Safely read a YAML configuration file using ``yaml.safe_load``."""
+        """Read a YAML configuration file with ``yaml.safe_load``.
+
+        Parameters
+        ----------
+        config_file
+            Path to the YAML file.
+
+        Returns
+        -------
+        dict
+            Parsed settings, or an empty dictionary if the file does not hold a mapping.
+        """
         with open(config_file, "r", encoding="utf-8") as yml:
             data = yaml.safe_load(yml)
         return data if isinstance(data, dict) else {}

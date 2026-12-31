@@ -1,0 +1,39 @@
+{% extends "main.html" %}
+
+{% block tabs %}
+{{ super() }}
+<section class="pg-hero">
+  <div class="md-grid">
+    <div class="pg-hero__intro">
+      <h1>State population projections, mapped to a 1&nbsp;km grid</h1>
+      <div>
+        <p><code>population_gravity</code> takes a state's projected urban and rural population and works out where those people are likely to live. Dense places nearby attract growth, and distance weakens the pull.</p>
+        <p class="pg-hero__actions">
+          <a class="md-button md-button--primary" href="{{ 'getting-started/quickstart/' | url }}">Run the quickstart</a>
+          <a class="md-button" href="{{ 'guide/how-it-works/' | url }}">See how it works</a>
+        </p>
+      </div>
+    </div>
+    <figure class="pg-map" data-pg-map>
+      <div class="pg-map__controls">
+        <fieldset class="pg-segmented">
+          <legend>Scenario</legend>
+          <label><input type="radio" name="pg-scenario" value="SSP2" checked><span>SSP2</span></label>
+          <label><input type="radio" name="pg-scenario" value="SSP3"><span>SSP3</span></label>
+          <label><input type="radio" name="pg-scenario" value="SSP5"><span>SSP5</span></label>
+        </fieldset>
+        <label class="pg-map__year">
+          <span>Year <output>2010</output></span>
+          <input type="range" min="2010" max="2100" step="10" value="2010" aria-label="Year">
+        </label>
+        <dl class="pg-map__totals" aria-live="polite">
+          <div class="pg-urban"><dt>Urban</dt><dd data-total="urban">245.9 million</dd></div>
+          <div class="pg-rural"><dt>Rural</dt><dd data-total="rural">59.0 million</dd></div>
+        </dl>
+      </div>
+      <canvas width="1154" height="725" role="img" aria-label="Map of urban and rural population density in the contiguous United States"></canvas>
+      <figcaption>Published projections from <a href="https://doi.org/10.5281/zenodo.3756179">Zoraghein and O'Neill (2020)</a>, shown at 4 km. Stronger color means more people per square kilometer, on a log scale. 2010 is observed.<span data-pg-note></span></figcaption>
+    </figure>
+  </div>
+</section>
+{% endblock %}

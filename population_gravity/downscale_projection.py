@@ -1,28 +1,31 @@
-"""
-Population downscaling function for the population_gravity model.
+"""Allocate projected state populations to the grid and write the results.
 
-@author   Hamid Zoraghein, Chris R. Vernon
-@email:   hzoraghein@popcouncil.org, chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Authors: Hamidreza Zoraghein, Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Optional, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple, Union
 
 import numpy as np
+import rasterio
 
 import population_gravity.downscale_utilities as utils
 
+if TYPE_CHECKING:
+    from population_gravity.read_config import ReadConfig
 
-def _get_logger(cfg: Any) -> logging.Logger:
+RasterSource = Union[str, "os.PathLike[str]", rasterio.DatasetReader]
+ProjectionOutput = Union[np.ndarray, rasterio.io.DatasetWriter]
+
+
+def _get_logger(cfg: ReadConfig) -> logging.Logger:
     return getattr(cfg, "logger", logging.getLogger("population_gravity"))
 
 
-def _read_raster_2d(source: Any) -> np.ndarray:
+def _read_raster_2d(source: RasterSource) -> np.ndarray:
     if isinstance(source, (str, os.PathLike)):
         arr = utils.raster_to_array(os.fspath(source))
     else:
@@ -31,9 +34,9 @@ def _read_raster_2d(source: Any) -> np.ndarray:
 
 
 def pop_projection(
-    cfg: Any,
-    urban_raster: Any,
-    rural_raster: Any,
+    cfg: ReadConfig,
+    urban_raster: RasterSource,
+    rural_raster: RasterSource,
     alpha_urban: float,
     beta_urban: float,
     alpha_rural: float,
@@ -43,12 +46,56 @@ def pop_projection(
     yr: int,
     cut_off_meters: float = 100000.0,
     return_in_memory: bool = False,
-) -> Tuple[Any, Any]:
-    """Downscale state-level urban and rural population projections to a 1 km grid.
+) -> Tuple[ProjectionOutput, ProjectionOutput]:
+    """Downscale projected state urban and rural population to grid cells.
 
-    Uses an analytic regular-grid disk kernel and hybrid 2D FFT + sparse outlier
-    convolution (strictly 2D-bounded, no ``pathos`` pool leaks). Respects
-    ``cfg.legacy_compat`` and ``cfg.pop_min_threshold``.
+    For each setting this computes gravity suitability from the total population of the
+    starting year, allocates the change in state population to cells, and writes the
+    outputs selected on ``cfg``.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance. Supplies the
+        template raster, state indices, suitability mask, projection table, mode and
+        output options.
+    urban_raster
+        Starting-year urban population, as a path or an open rasterio dataset.
+    rural_raster
+        Starting-year rural population, as a path or an open rasterio dataset.
+    alpha_urban
+        Urban returns-to-scale exponent.
+    beta_urban
+        Urban distance-decay rate per kilometre.
+    alpha_rural
+        Rural returns-to-scale exponent.
+    beta_rural
+        Rural distance-decay rate per kilometre.
+    rural_pop_proj_n
+        Projected rural total. Used only when ``cfg.df_projected`` is ``None``.
+    urban_pop_proj_n
+        Projected urban total. Used only when ``cfg.df_projected`` is ``None``.
+    yr
+        Projection year.
+    cut_off_meters
+        Neighborhood radius in metres.
+    return_in_memory
+        Return open in-memory rasterio datasets instead of arrays.
+
+    Returns
+    -------
+    urban : numpy.ndarray or rasterio.io.DatasetWriter
+        Projected urban population. Arrays hold state cells only, in
+        ``cfg.one_dimension_indices`` order.
+    rural : numpy.ndarray or rasterio.io.DatasetWriter
+        Projected rural population, in the same form.
+
+    Raises
+    ------
+    KeyError
+        If the projection table has no row for ``yr`` and the configured scenario.
+    ValueError
+        If total suitability is zero while the population has to change.
     """
     legacy_compat = bool(getattr(cfg, "legacy_compat", True))
     pop_min_threshold = float(getattr(cfg, "pop_min_threshold", 0.0))
@@ -153,8 +200,20 @@ def pop_projection(
     return final_arrays["urban"], final_arrays["rural"]
 
 
-def write_suitability(cfg: Any, setting: str, yr: int, data: np.ndarray) -> None:
-    """Write suitability data to a 1D NumPy array."""
+def write_suitability(cfg: ReadConfig, setting: str, yr: int, data: np.ndarray) -> None:
+    """Save effective suitability for state cells as a 1D ``.npy`` file.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance.
+    setting
+        ``"urban"`` or ``"rural"``.
+    yr
+        Projection year, used in the file name.
+    data
+        Suitability of each state cell.
+    """
     run_num = f"{cfg.run_number}_" if isinstance(cfg.run_number, int) else ""
     output_array = os.path.join(
         cfg.output_directory,
@@ -164,8 +223,20 @@ def write_suitability(cfg: Any, setting: str, yr: int, data: np.ndarray) -> None
     np.save(output_array, data)
 
 
-def write_outputs(cfg: Any, setting: str, yr: int, data: np.ndarray) -> None:
-    """Write user-selected outputs to disk."""
+def write_outputs(cfg: ReadConfig, setting: str, yr: int, data: np.ndarray) -> None:
+    """Write one population result in every format enabled on ``cfg``.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance.
+    setting
+        ``"urban"``, ``"rural"`` or ``"total"``.
+    yr
+        Projection year, used in the file name.
+    data
+        Population of each state cell, in ``cfg.one_dimension_indices`` order.
+    """
     log = _get_logger(cfg)
     legacy_compat = bool(getattr(cfg, "legacy_compat", True))
 
@@ -211,8 +282,25 @@ def write_outputs(cfg: Any, setting: str, yr: int, data: np.ndarray) -> None:
         )
 
 
-def construct_filename(cfg: Any, setting: str, extension: str, yr: int) -> str:
-    """Construct full output path for a given setting, extension, and year."""
+def construct_filename(cfg: ReadConfig, setting: str, extension: str, yr: int) -> str:
+    """Build the full path of an output file.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance.
+    setting
+        ``"urban"``, ``"rural"`` or ``"total"``.
+    extension
+        File ending, for example ``".tif"`` or ``"_1d.npy"``.
+    yr
+        Projection year.
+
+    Returns
+    -------
+    str
+        ``<output_directory>/<state>_1km_<scenario>_<setting>_<year>[_<run>]<extension>``.
+    """
     delim = "_" if isinstance(cfg.run_number, int) else ""
     return os.path.join(
         cfg.output_directory,

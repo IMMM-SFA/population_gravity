@@ -1,17 +1,13 @@
-"""
-Population calibration function for the population_gravity model.
+"""Calibrate the gravity parameters against two historical population grids.
 
-@author   Hamid Zoraghein, Chris R. Vernon
-@email:   hzoraghein@popcouncil.org, chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Authors: Hamidreza Zoraghein, Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -19,9 +15,27 @@ import scipy.optimize
 
 import population_gravity.downscale_utilities as utils
 
+if TYPE_CHECKING:
+    from population_gravity.read_config import ReadConfig
 
-def build_iterator(obj_x: Sequence[float], obj_y: Sequence[float]) -> List[Tuple[float, float]]:
-    """Build a Cartesian-product list of ``(alpha, beta)`` candidate pairs."""
+
+def build_iterator(
+    obj_x: Union[Sequence[float], np.ndarray], obj_y: Union[Sequence[float], np.ndarray]
+) -> List[Tuple[float, float]]:
+    """Pair every ``alpha`` candidate with every ``beta`` candidate.
+
+    Parameters
+    ----------
+    obj_x
+        Candidate ``alpha`` values.
+    obj_y
+        Candidate ``beta`` values.
+
+    Returns
+    -------
+    list of tuple of float
+        ``(alpha, beta)`` pairs, with ``beta`` varying fastest.
+    """
     return [(float(x), float(y)) for x in obj_x for y in obj_y]
 
 
@@ -38,7 +52,40 @@ def final_optimization(
     legacy_compat: bool = True,
     pop_min_threshold: float = 0.0,
 ) -> Dict[str, np.ndarray]:
-    """Run pass-two bounded numerical optimization starting from the best pass-one grid point."""
+    """Refine the best grid-search result with a bounded optimizer (pass two).
+
+    Parameters
+    ----------
+    df
+        Pass-one results with ``a``, ``b`` and ``estimate`` columns.
+    params
+        Arrays for the objective, in the order year-one population, year-two population,
+        year-one total population, suitability mask, distance matrix, state indices.
+    parameters_dict
+        Dictionary that receives the result. It is modified in place.
+    bounds
+        ``((alpha_lower, alpha_upper), (beta_lower, beta_upper))``.
+    setting
+        ``"urban"`` or ``"rural"``; the key written to ``parameters_dict``.
+    optimizer_method
+        ``scipy.optimize.minimize`` method.
+    logger
+        Logger for the outcome. Defaults to the package logger.
+    grid_shape
+        Raster shape as ``(rows, columns)``. Together with ``regular_kernel`` this selects
+        the FFT engine.
+    regular_kernel
+        Kernel returned by ``build_regular_grid_kernel()``.
+    legacy_compat
+        Reproduce the published 2020 behavior.
+    pop_min_threshold
+        Smallest population that contributes when ``alpha`` is negative in v2 mode.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        ``parameters_dict`` with ``[alpha, beta]`` stored under ``setting``.
+    """
     log = logger or logging.getLogger("population_gravity")
 
     best_row = df.loc[df["estimate"].idxmin()]
@@ -92,15 +139,30 @@ def final_optimization(
     return parameters_dict
 
 
-def calibration(cfg: Any) -> Tuple[float, float, float, float]:
-    """Calibrate urban and rural ``(alpha, beta)`` gravity parameters for a target state.
+def calibration(cfg: ReadConfig) -> Tuple[float, float, float, float]:
+    """Calibrate urban and rural ``alpha`` and ``beta`` for a state.
 
-    Uses the analytic regular-grid kernel and hybrid 2D FFT engine (sanitizing
-    negative nodata values to 0.0 and keeping pass-one grid points in float64).
+    Minimizes the sum of absolute differences between the observed year-two grid and the
+    grid modeled from year one. A grid search over the pass-one bounds is followed by a
+    bounded optimizer. A setting with no population in either year gets ``(0.0, 0.0)``.
+    The result is also written to ``<state>_<scenario>_calibration_parameters.csv``.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance. Supplies the
+        calibration rasters, search bounds and output directory.
 
     Returns
     -------
-    (alpha_urban, alpha_rural, beta_urban, beta_rural)
+    alpha_urban : float
+        Calibrated urban returns-to-scale exponent.
+    alpha_rural : float
+        Calibrated rural returns-to-scale exponent.
+    beta_urban : float
+        Calibrated urban distance-decay rate.
+    beta_rural : float
+        Calibrated rural distance-decay rate.
     """
     log = getattr(cfg, "logger", logging.getLogger("population_gravity"))
     legacy_compat = bool(getattr(cfg, "legacy_compat", True))

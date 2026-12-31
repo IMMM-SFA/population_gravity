@@ -1,22 +1,17 @@
-"""High-speed mathematically exact v2 gravity engine for Global Sensitivity Analysis.
+"""Fast v2-mode gravity engine and nine-decade simulator for sensitivity analysis.
 
-Leaves ``population_gravity/downscale_utilities.py`` untouched while accelerating
-v2-mode (``legacy_compat=False``, ``pop_min_threshold=1e-2``) multi-decade runs via:
+Matches ``downscale_utilities.compute_suitability_2d(..., legacy_compat=False)`` while
+running faster through four changes:
 
-1. Exact dynamic active-population bounding-box cropping (cuts Hawaii ~7-8x with
-   zero approximation because cells beyond ``kernel_distance`` of every active cell
-   have strictly zero suitability).
-2. Precomputed 100 km Euclidean distance kernel with exact ``beta > 0`` FFT kernel
-   truncation (retaining the full cutoff kernel for direct noise-floor exact passes).
-3. Log-magnitude banded 2D ``scipy.fft.rfft2`` with a single cached kernel FFT when
-   dynamic range exceeds ``1e6`` (eliminating the up-to-15,000-iteration Python
-   outlier scatter-add loop on large states like California & Florida).
-4. Shared binary ``has_neighbor`` support mask across urban & rural settings within
-   each decade step whenever both share the same active-cell support.
+1. The grid is cropped to populated cells plus the neighborhood radius. Cells beyond
+   that have exactly zero suitability.
+2. Kernel distances are computed once for 100 km. For positive ``beta`` the kernel is
+   truncated where its weight is negligible.
+3. One real-valued FFT handles the convolution. A few extreme source cells are added
+   exactly, and cells below the FFT noise floor are recomputed where it matters.
+4. Urban and rural share the same neighbor-support mask when their active cells match.
 
-All accelerations preserve ``< 1e-8`` maximum relative error against
-``downscale_utilities.compute_suitability_2d`` across positive/negative ``alpha``,
-negative/positive ``beta``, and ``negative_mod`` decline regimes.
+``verify_engine_equivalence()`` measures agreement with the reference engine.
 """
 
 from __future__ import annotations
@@ -57,7 +52,57 @@ DEFAULT_POP_MIN_THRESHOLD = 1e-2
 
 @dataclass(frozen=True)
 class StateContext:
-    """Preloaded static state arrays and geometry shared across all SA evaluations."""
+    """Static inputs for one state, shared by every simulation.
+
+    Attributes
+    ----------
+    state : str
+        State name, lowercase with underscores.
+    file_prefix : str
+        Prefix of the state's file names in the archive.
+    crs : str
+        Coordinate reference system.
+    raster_shape : tuple of int
+        Grid shape as ``(rows, columns)``.
+    raster_res : tuple of float
+        Cell size as ``(x, y)`` in metres.
+    within_indices : numpy.ndarray
+        Flattened indices of the state cells.
+    rows_w : numpy.ndarray
+        Row of each state cell.
+    cols_w : numpy.ndarray
+        Column of each state cell.
+    within_mask_2d : numpy.ndarray
+        ``True`` for state cells.
+    mask_base : numpy.ndarray
+        Suitability mask of each state cell, clipped to 0.0 to 1.0.
+    urban_2010_2d : numpy.ndarray
+        2010 urban population grid, including the surrounding buffer.
+    rural_2010_2d : numpy.ndarray
+        2010 rural population grid, including the surrounding buffer.
+    urban_2010_w : numpy.ndarray
+        2010 urban population of each state cell.
+    rural_2010_w : numpy.ndarray
+        2010 rural population of each state cell.
+    urban_2010_sum : float
+        2010 state urban population.
+    rural_2010_sum : float
+        2010 state rural population.
+    buffer_2010_sum : float
+        2010 population of the grid outside the state.
+    dist_km_100 : numpy.ndarray
+        Distances of the 100 km kernel, in kilometres.
+    ry_100 : int
+        Half-height of the 100 km kernel in cells.
+    rx_100 : int
+        Half-width of the 100 km kernel in cells.
+    metric_baseline : MetricBaseline
+        Precomputed geometry and 2010 reference values for the metrics.
+    tile_map : TileMapping
+        Mapping from state cells to tiles.
+    plot_bbox : tuple of int
+        ``(row_min, row_max, col_min, col_max)`` for plotting.
+    """
 
     state: str
     file_prefix: str
@@ -88,7 +133,24 @@ class StateContext:
 
 
 def resolve_data_dir(data_dir: Optional[str | Path] = None) -> Path:
-    """Resolve the Zenodo archive directory from argument, env var, or default path."""
+    """Find the Zenodo archive directory.
+
+    Parameters
+    ----------
+    data_dir
+        Directory to use. If ``None``, the ``POPGRAV_DATA_DIR`` environment variable is
+        used, then ``DEFAULT_DATA_DIR``.
+
+    Returns
+    -------
+    pathlib.Path
+        The archive directory.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the directory does not exist.
+    """
     if data_dir is not None:
         p = Path(data_dir)
     elif os.environ.get("POPGRAV_DATA_DIR"):
@@ -107,7 +169,27 @@ def load_state_context(
     data_dir: Optional[str | Path] = None,
     tile_km: Optional[int] = None,
 ) -> StateContext:
-    """Load and precompute all static inputs for ``state`` from the Zenodo archive."""
+    """Load a state's inputs from the archive and precompute what simulations share.
+
+    Parameters
+    ----------
+    state
+        State folder name, lowercase with underscores.
+    data_dir
+        Archive directory. See ``resolve_data_dir()``.
+    tile_km
+        Tile size in cells. Defaults to 5 or 10 depending on the state.
+
+    Returns
+    -------
+    StateContext
+        The loaded inputs.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the archive or the state's inputs are missing.
+    """
     st = state.strip().lower()
     root = resolve_data_dir(data_dir)
     inputs_dir = root / st / "inputs"
@@ -197,7 +279,24 @@ def build_synthetic_state_context(
     tile_km: int = 4,
     seed: int = 7,
 ) -> StateContext:
-    """Create a fast self-contained synthetic ``StateContext`` for unit tests."""
+    """Create a small artificial state for tests, with no files needed.
+
+    Parameters
+    ----------
+    h
+        Grid height in cells.
+    w
+        Grid width in cells.
+    tile_km
+        Tile size in cells.
+    seed
+        Random seed.
+
+    Returns
+    -------
+    StateContext
+        The artificial state.
+    """
     rng = np.random.default_rng(seed)
     res = (1000.0, 1000.0)
     r_lo, r_hi = 8, h - 8
@@ -302,23 +401,46 @@ def compute_suitability_v2_fast(
     exact_focal_mask: Optional[np.ndarray] = None,
     require_exact_tail: bool = True,
 ) -> np.ndarray:
-    """Fast mathematically exact v2-mode suitability at ``(focal_rows, focal_cols)``.
+    """Compute v2-mode suitability at selected cells.
 
-    Matches ``downscale_utilities.compute_suitability_2d(..., legacy_compat=False)``
-    across all regimes while accelerating large rasters and extreme-``|alpha|``
-    draws via active-population bbox cropping, exact ``beta > 0`` FFT kernel
-    truncation, and allocation-aware exact noise-floor refinement:
+    Cells below the FFT noise floor are recomputed exactly only when
+    ``require_exact_tail=True``. That matters for decline, where suitability is inverted
+    and small values dominate. During growth their contribution is negligible.
 
-    - During **growth** (``require_exact_tail=False``), suitability values below
-      the float64 FFT noise floor ``1e-11 * ||pa||_2 * ||kern||_2`` contribute
-      ``< 1e-11`` of total suitability and need no per-cell Python loop.
-    - During **decline** (``require_exact_tail=True``, ``exact_focal_mask=(p1 > 0)``),
-      ``1 / suit`` inversion is sensitive to near-zero suitability ONLY on
-      populated cells ``p1 > 0`` (unpopulated ``p1 == 0`` cells cancel algebraically
-      on iteration 1 of ``allocate_population``), so direct 2D slice refinement
-      runs strictly on supported ``p1 > 0`` cells below the Parseval noise floor
-      (using the compact ``ry_e`` window first and expanding to ``ry_full`` only
-      for genuinely isolated cells with zero neighbors inside ``ry_e``).
+    Parameters
+    ----------
+    total_pop_2d
+        Total population grid, with no negative values.
+    alpha
+        Returns-to-scale exponent.
+    beta
+        Distance-decay rate per kilometre.
+    dist_km_full
+        Kernel distances in kilometres.
+    valid_mask_full
+        Kernel membership.
+    ry_full
+        Kernel half-height in cells.
+    rx_full
+        Kernel half-width in cells.
+    focal_rows
+        Row of each cell to evaluate.
+    focal_cols
+        Column of each cell to evaluate.
+    pop_min_threshold
+        Smallest population that contributes when ``alpha`` is negative.
+    has_neighbor_cache
+        Dictionary used to share neighbor-support masks between calls on the same
+        population grid. It is modified in place.
+    exact_focal_mask
+        Limits exact recomputation to cells where this is ``True``.
+    require_exact_tail
+        Recompute cells below the noise floor exactly.
+
+    Returns
+    -------
+    numpy.ndarray
+        Unmasked suitability of each focal cell.
     """
     h, w = total_pop_2d.shape
     n_focal = focal_rows.size
@@ -533,11 +655,29 @@ def simulate_9_decades(
     return_1km_snapshots: bool = False,
     pop_min_threshold: float = DEFAULT_POP_MIN_THRESHOLD,
 ) -> Dict[str, Any]:
-    """Run one 9-decade closed-loop v2 simulation (``2010 -> 2100``) for a 9D sample.
+    """Simulate one state from 2010 to 2100 for one set of factor values.
 
-    Parameter order matches ``FACTOR_SPECS``:
-    ``(alpha_urban, beta_urban, alpha_rural, beta_rural, kernel_distance_km,
-       urban_decadal_rate, rural_decadal_rate, mask_strength, buffer_pop_mult)``
+    Each decade starts from the previous decade's result. Population outside the state is
+    fixed at its 2010 value times ``buffer_pop_mult``.
+
+    Parameters
+    ----------
+    ctx
+        State inputs from ``load_state_context()``.
+    params_9d
+        Factor values in the order of ``FACTOR_SPECS``.
+    snapshot_decades
+        Years for which tile populations are kept.
+    return_1km_snapshots
+        Also keep cell populations for the snapshot years.
+    pop_min_threshold
+        v2-mode population threshold.
+
+    Returns
+    -------
+    dict
+        ``metrics`` (array of decades by metrics), ``tile_total``, ``tile_urban``,
+        ``km1_total`` and ``km1_urban`` (arrays keyed by year), and ``max_rel_mass_err``.
     """
     (
         alpha_u,
@@ -683,9 +823,28 @@ def verify_engine_equivalence(
     data_dir: Optional[str | Path] = None,
     rel_tol: float = 1e-7,
 ) -> Dict[str, Dict[str, float]]:
-    """Verify exact numerical equivalence of ``compute_suitability_v2_fast`` against
-    ``downscale_utilities.compute_suitability_2d`` and stress-test extreme 9D corners
-    across all target states.
+    """Compare the fast engine with the reference engine and stress-test extreme factors.
+
+    Parameters
+    ----------
+    states
+        States to check.
+    data_dir
+        Archive directory. See ``resolve_data_dir()``.
+    rel_tol
+        Largest accepted relative difference in allocated population.
+
+    Returns
+    -------
+    dict of str to dict
+        For each state: growth and decline differences, speedup, run time and mass error.
+
+    Raises
+    ------
+    AssertionError
+        If a difference exceeds ``rel_tol``.
+    RuntimeError
+        If a metric is not finite.
     """
     test_pairs = [
         (1.9, 1.6, 100.0),

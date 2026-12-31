@@ -13,6 +13,7 @@ import unittest
 import numpy as np
 import pandas as pd
 import rasterio
+import yaml
 from rasterio.transform import from_origin
 
 from population_gravity import Model, ReadConfig
@@ -138,6 +139,51 @@ class TestP0ConfigAndLoggerFixes(unittest.TestCase):
             m.downscale()
             self.assertTrue((out_dir / "test_state_1km_ssp3_urban_2020.tif").is_file())
 
+    def test_yaml_values_override_defaults_and_keywords_override_yaml(self):
+        settings = {
+            "kernel_distance_meters": 3000.0,
+            "legacy_compat": False,
+            "pop_min_threshold": 0.5,
+            "optimizer_method": "Powell",
+            "run_number": 7,
+            "write_raster": False,
+            "write_csv": True,
+            "write_array1d": True,
+            "write_array2d": True,
+            "write_logfile": False,
+            "write_suitability": True,
+            "compress_csv": False,
+            "output_total": False,
+            "pass_one_alpha_upper": 1.5,
+            "pass_one_alpha_lower": -1.5,
+            "pass_one_beta_upper": 1.75,
+            "pass_one_beta_lower": 0.25,
+            "pass_two_alpha_upper": 1.25,
+            "pass_two_alpha_lower": -1.25,
+            "pass_two_beta_upper": 1.0,
+            "pass_two_beta_lower": 0.0,
+            "brute_n_alphas": 3,
+            "brute_n_betas": 4,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            required = {
+                "historical_suitability_raster": str(_make_synthetic_case(td_p)["mask"]),
+                "scenario": "SSP3",
+                "state_name": "test_state",
+            }
+            yml = td_p / "config.yml"
+            yml.write_text(yaml.safe_dump({**required, **settings}), encoding="utf-8")
+            default = Model(**required)
+            from_yaml = Model(config_file=str(yml))
+            for name, value in settings.items():
+                with self.subTest(name):
+                    self.assertEqual(getattr(from_yaml, name), value)
+                    self.assertNotEqual(getattr(default, name), value)
+                    # A keyword equal to the built-in default still beats the file.
+                    keyword = Model(config_file=str(yml), **{name: getattr(default, name)})
+                    self.assertEqual(getattr(keyword, name), getattr(default, name))
+
     def test_validators(self):
         with self.assertRaises(NotADirectoryError):
             ReadConfig.validate_directory("/tmp/popgrav_nonexistent_dir_xyz_999")
@@ -255,6 +301,31 @@ class TestP0CalibrationAndDataPrepFixes(unittest.TestCase):
             finally:
                 u_ds.close()
                 r_ds.close()
+
+    def test_mosaic_with_float32_lowest_nodata(self):
+        """The archive's nodata value must not turn mosaics into zeros."""
+        nodata = float(np.finfo(np.float32).min)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # Each state covers half of the grid; the target's half must win where it has data.
+            half = {"delaware": np.s_[:, :5], "maryland": np.s_[:, 3:]}
+            for state in data_prep.get_state_neighbors("delaware"):
+                for setting in ("urban", "rural"):
+                    arr = np.full((6, 8), nodata, dtype=np.float32)
+                    if state in half:
+                        arr[half[state]] = 10.0 if state == "delaware" else 20.0
+                    _write_synthetic_tif(td_p / f"{state}_1km_ssp3_{setting}_2020.tif", arr, nodata)
+            target = td_p / "delaware_1km_ssp3_urban_2020.tif"
+            expected = np.full((6, 8), 20.0)
+            expected[:, :5] = 10.0
+            with rasterio.open(target) as src:
+                meta, bbox = src.meta.copy(), utils.create_bbox(src)
+            for ds in data_prep.mosaic_neighbors(2020, meta, bbox, "delaware", "ssp3", str(td_p)):
+                with ds:
+                    np.testing.assert_array_equal(ds.read(1), expected)
+            paths = [str(target), str(td_p / "maryland_1km_ssp3_urban_2020.tif")]
+            with utils.mosaic(paths, str(td_p / "mosaic.tif"), meta) as ds:
+                np.testing.assert_array_equal(ds.read(1), expected)
 
 
 class TestP1AndP2NumericsAndUtilities(unittest.TestCase):

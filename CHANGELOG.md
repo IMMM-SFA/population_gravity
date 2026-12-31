@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Added
+- Documentation site at <https://immm-sfa.github.io/population_gravity/>, built with Zensical and deployed by GitHub Actions (`.github/workflows/docs.yml`). It covers inputs, parameters, outputs, calibration, multi-decade runs, benchmark results, the sensitivity analysis and a generated API reference.
+- `[docs]` optional dependency extra.
+- Accuracy results for all 51 regions with v1.4.0 on current libraries (`benchmarks/baselines/ssp3_all51_v1.4.0.csv`). The recorded v1.1.2 and v1.2.0 baselines come from older libraries and are too strict to compare against on a newer setup.
+- `scripts/build_docs_data.py`, which rebuilds the data behind the site's map and charts.
+- `population_gravity/tests/test_docs.py`, which checks that public functions have docstrings and type hints, and that documented parameters match their signatures.
+
+### Changed
+- **YAML settings that were ignored now take effect.** If your YAML files set any of the options listed under Fixed, check their values before you upgrade.
+- `Model` and `ReadConfig` arguments that had built-in defaults now default to `None` in the signature. The effective defaults are the same and are listed in the `Model` docstring.
+- Rewrote public docstrings in NumPy style with every parameter, return value and exception described, and made public type hints more specific.
+- Shortened `README.md`, which now links to the documentation site for details, and corrected the coverage badge to use the `main` branch.
+- `benchmarks/run_diagnostics.py` writes to `benchmarks/runs/diagnostics.json` by default, so it no longer overwrites the recorded v1.1.2 baseline.
+
+### Fixed
+- **Neighbor mosaics:** `data_prep.mosaic_neighbors`, `downscale_utilities.mosaic` and `downscale_utilities.mosaic_memory` returned grids of zeros with `rasterio` 1.3.11 and later when nodata was float32's lowest value, as in the published archive. This broke multi-decade runs for every state that has neighbors. The benchmark scripts and the pipeline notebook had the same problem.
+- **YAML configuration:** values were ignored for arguments with a built-in default: `kernel_distance_meters`, `legacy_compat`, `optimizer_method`, `run_number`, `output_total`, `compress_csv`, and every `write_*`, `brute_*` and `pass_*` option. The order is now keyword argument, then YAML file, then built-in default.
+- **Sensitivity analysis notebook:** corrected statements that did not match the saved results, including 2010 baseline values, the direction of the effect of `beta_urban` on clustering, and how factor importance changes over the century. No results, tables or figures changed.
+- Links in `docs/DIAGNOSTIC_REPORT.md` that pointed to local files.
+
 ## [1.3.0] - 2026-12-16
 
 ### Added
@@ -15,8 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Implemented 9-factor Saltelli/Sobol (`S1`, `S2`, `ST`, `H3+`, bootstrap 95% CIs, sub-sample convergence), Morris elementary effects, SALib 1.5/1.6-compatible Borgonovo delta, 10 spatial distribution metric families (23 scalar metrics per decade), streaming 1 km spatial ensemble uncertainty maps & Lorenz/Zipf envelopes, 5/10 km tile-level vectorized Jansen Sobol maps, and Spatial PCA (EOF1–EOF5) generalized multivariate Sobol indices.
   - Added mathematically exact v2 GSA accelerator (`population_gravity/sa/engine.py`) with dynamic active-population bounding-box cropping, cached 100 km kernels with exact `beta > 0` truncation, and Parseval-bounded `rfft2` (`5.2×–11.85×` speedup across 8 target U.S. states).
 - **Interactive Notebooks & GSA Documentation:**
-  - Added end-to-end pipeline notebook [`notebooks/full_population_pipeline.ipynb`](notebooks/full_population_pipeline.ipynb) covering historical calibration (`2000 → 2010`), single-step suitability inspection (`2010 → 2020`), and multi-decade projections (`2020 → 2100`) with neighbor mosaicking.
-  - Added multi-state Global Sensitivity Analysis walkthrough notebook [`notebooks/global_sensitivity_analysis.ipynb`](notebooks/global_sensitivity_analysis.ipynb), technical walkthrough [`docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md`](docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md), and showcase figures under `docs/figures/`.
+  - Added end-to-end pipeline notebook [`notebooks/full_population_pipeline.ipynb`](https://github.com/IMMM-SFA/population_gravity/blob/main/notebooks/full_population_pipeline.ipynb) covering historical calibration (`2000 → 2010`), single-step suitability inspection (`2010 → 2020`), and multi-decade projections (`2020 → 2100`) with neighbor mosaicking.
+  - Added multi-state Global Sensitivity Analysis walkthrough notebook [`notebooks/global_sensitivity_analysis.ipynb`](https://github.com/IMMM-SFA/population_gravity/blob/main/notebooks/global_sensitivity_analysis.ipynb), technical walkthrough [`docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md`](https://github.com/IMMM-SFA/population_gravity/blob/main/docs/GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md), and showcase figures under `docs/figures/`.
 - **Test Coverage:**
   - Added 6 GSA unit and integration tests in `population_gravity/tests/test_sensitivity.py` (20 total tests passing).
 
@@ -32,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SSP3 Reproducibility Benchmark & Diagnostic Suite (`benchmarks/`):**
   - Added full benchmark harness (`catalog.py`, `mosaic_helper.py`, `metrics.py`, `_worker.py`, `run_ssp3_benchmark.py`, `compare_benchmarks.py`, `run_diagnostics.py`) against the Zoraghein & O'Neill (2020) Zenodo archive (DOI: `10.5281/zenodo.3756179`).
   - Recorded version-controlled baselines: untouched `v1.1.2` Tier 1 ledger (`ssp3_baseline_v1.1.2.{json,csv}`), `v1.1.2` vs `v1.2.0` diagnostic telemetry (`diagnostics_v1.1.2.json`, `diagnostics_v1.2.0.json`), and full 51-region national `v1.2.0` SSP3 sweep (`ssp3_all51_v1.2.0.{json,csv}`, 459 steps / 1,377 rasters).
-  - Added forensic report and remediation summary in [`docs/DIAGNOSTIC_REPORT.md`](docs/DIAGNOSTIC_REPORT.md).
+  - Added forensic report and remediation summary in [`docs/DIAGNOSTIC_REPORT.md`](https://github.com/IMMM-SFA/population_gravity/blob/main/docs/DIAGNOSTIC_REPORT.md).
 - **Fast Exact Hybrid-FFT Gravity Engine (`downscale_utilities.py`):**
   - Added `build_regular_grid_kernel()` for analytic regular-grid Euclidean disk kernels (eliminating coordinate CSV loading, multi-million-row MultiIndex tables, and `cKDTree` construction).
   - Added `compute_suitability_2d()` combining 2D `scipy.signal.fftconvolve` with sparse exact outlier scatter-add, binary neighbor-support masking, and focal noise-floor exact recomputation (**4.6×–9.5× faster end-to-end**, **-21 to -370 MB RSS**, zero regressions across 354/354 Tier 1 rows).
@@ -95,7 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Installation bug fixes in `setup.py`.
 
-[Unreleased]: https://github.com/IMMM-SFA/population_gravity/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/IMMM-SFA/population_gravity/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/IMMM-SFA/population_gravity/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/IMMM-SFA/population_gravity/compare/v1.1.0...v1.1.1

@@ -1,11 +1,15 @@
 # `population_gravity` — SSP3 Reproducibility Benchmark & Deep Diagnostic Report
 
+!!! note
+
+    This is the original audit, kept as a record. [Benchmark results](validation/benchmarks.md) has a shorter summary.
+
 **Baseline Version:** `population_gravity` v1.1.2 (`HEAD` commit `ddbe7dc`, untouched)  
 **Environment:** Python 3.11.7 (`py3.11.7_pop`) | `rasterio 1.3.9` | `numpy 1.26.4` | `pandas 2.2.0` | `scipy 1.12.0` | `pathos 0.3.2` | `PyYAML 6.0.1`  
 **Reference Archive:** Zoraghein & O'Neill (2020), Zenodo DOI `10.5281/zenodo.3756179` (all 51 regions: 50 US states + DC)  
 **Machine-Readable Ledgers:**
-- SSP3 Baseline Ledger: [ssp3_baseline_v1.1.2.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/ssp3_baseline_v1.1.2.json) | [ssp3_baseline_v1.1.2.csv](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/ssp3_baseline_v1.1.2.csv)
-- Deep Diagnostic Telemetry: [diagnostics_v1.1.2.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/diagnostics_v1.1.2.json)
+- SSP3 Baseline Ledger: [ssp3_baseline_v1.1.2.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/ssp3_baseline_v1.1.2.json) | [ssp3_baseline_v1.1.2.csv](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/ssp3_baseline_v1.1.2.csv)
+- Deep Diagnostic Telemetry: [diagnostics_v1.1.2.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/diagnostics_v1.1.2.json)
 
 ---
 
@@ -13,7 +17,7 @@
 
 ### 1. Can the current untouched model reproduce Zoraghein & O'Neill (2020) SSP3 outputs?
 **Yes — down to `float32` precision (and often bit-for-bit `0.00e+00`)**, provided three exact conventions of the original published workflow are followed:
-1. **Target-year parameters:** Each decade transition $t{-}10 \to t$ must use the **`Year == t`** row from `*_SSP3_params.csv` (not `Year == t-10` as written in [quickstarter.ipynb](file:///Users/d3y010/repos/github/population_gravity/notebooks/quickstarter.ipynb)).
+1. **Target-year parameters:** Each decade transition $t{-}10 \to t$ must use the **`Year == t`** row from `*_SSP3_params.csv` (not `Year == t-10` as written in `quickstarter.ipynb`).
 2. **Neighbor mosaicking for `2030..2100`:** While 2010 input GeoTIFFs bake in a 100 km buffer of neighboring states' populations, 2020–2100 outputs cover only the target state. Reproducing 2030–2100 requires mosaicking target + surrounding states' `t-10` rasters (with target state on top and remaining neighbors in alphabetical last-writer-wins order) and clipping to the target state's bounding box.
 3. **Archive filename conventions:** The 11 multi-word regions (e.g., `district_of_columbia`, `new_york`, `west_virginia`) use **spaces** in filenames (`new york_coordinates.csv`) inside underscore-named directories (`new_york/`).
 
@@ -98,53 +102,53 @@ All 6 New England states (`CT`, `ME`, `MA`, `NH`, `RI`, `VT`) were chained close
 
 ### P0 — Critical Bugs & Broken Functionality (Fix Immediately)
 
-All 10 items below were live-reproduced by [run_diagnostics.py](file:///Users/d3y010/repos/github/population_gravity/benchmarks/run_diagnostics.py) (18/20 probes confirmed).
+All 10 items below were live-reproduced by [run_diagnostics.py](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/run_diagnostics.py) (18/20 probes confirmed).
 
-1. **`Model.calibrate()` cannot be instantiated or executed** ([read_config.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/read_config.py#L263-L355), [main.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/main.py#L208-L242), [downscale_calibrate.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_calibrate.py#L64))
-   - Calling `Model(...)` as documented in [README.md](file:///Users/d3y010/repos/github/population_gravity/README.md#L155-L190) Example 3 crashes immediately in `ReadConfig.process_df_projected()` (`ValueError: Invalid file path or buffer object type: <class 'NoneType'>`) because `projected_population_file` is `None`.
+1. **`Model.calibrate()` cannot be instantiated or executed** ([read_config.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/read_config.py#L263-L355), [main.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/main.py#L208-L242), [downscale_calibrate.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_calibrate.py#L64))
+   - Calling `Model(...)` as documented in [README.md](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/README.md#L155-L190) Example 3 crashes immediately in `ReadConfig.process_df_projected()` (`ValueError: Invalid file path or buffer object type: <class 'NoneType'>`) because `projected_population_file` is `None`.
    - Even if a dummy `projected_population_file` is provided, `Model.initialize()` crashes logging `self.alpha_urban` (`TypeError: '>=' not supported between instances of 'NoneType' and 'float'`).
    - Additionally, `Model.calibrate()` discards the `(alpha_urban, alpha_rural, beta_urban, beta_rural)` tuple returned by `calib.calibration(self)`, and `downscale_calibrate.py:64` misspells the output file `'{}_{}_cablibration_parameters.csv'`.
    - **Fix:** Gate projection-only validations/logging behind `downscale()` vs. `calibrate()`, return the calibrated parameters from `Model.calibrate()`, sanitize nodata `< 0 → 0` in `calibration()` for consistency with `pop_projection()`, fix the filename typo (or support an explicit `output_file`), and replace the fragile `float32 == float64` DataFrame lookup at line 129 with direct index assignment.
 
-2. **`data_prep.py` is completely non-functional dead code** ([data_prep.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/data_prep.py#L96-L191))
+2. **`data_prep.py` is completely non-functional dead code** ([data_prep.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/data_prep.py#L96-L191))
    - `mosaic_neighbors()` calls `construct_file_list(yr, 'urban')` missing 3 required arguments (`TypeError`) and `mask_raster_memory(urban_mosaic, target_window)` missing `metadata` (`TypeError`).
    - `construct_file_list()` calls `construct_file_name(i, prev_step, setting, extension=...)` missing `scenario` and `output_directory` (`TypeError`), and erroneously uses the *target* state's `template_raster` and `one_dimension_indices` to reconstruct *neighboring* states' 1D/2D arrays.
    - `get_state_neighbors('hawaii')` and `get_state_neighbors('alaska')` crash with `IndexError` because neither state exists in `neighboring_states_150km.csv`.
-   - **Fix:** Rebuild multi-decade neighbor mosaicking cleanly (modeling on [mosaic_helper.py](file:///Users/d3y010/repos/github/population_gravity/benchmarks/mosaic_helper.py) with proper `ExitStack` handle closing and Alaska/Hawaii support).
+   - **Fix:** Rebuild multi-decade neighbor mosaicking cleanly (modeling on [mosaic_helper.py](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/mosaic_helper.py) with proper `ExitStack` handle closing and Alaska/Hawaii support).
 
-3. **YAML configuration loading is broken on PyYAML >= 6.0 and incomplete** ([read_config.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/read_config.py#L436-L446), [read_config.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/read_config.py#L592-L601))
+3. **YAML configuration loading is broken on PyYAML >= 6.0 and incomplete** ([read_config.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/read_config.py#L436-L446), [read_config.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/read_config.py#L592-L601))
    - Bare `yaml.load(yml)` raises `TypeError: load() missing 1 required positional argument: 'Loader'` under PyYAML 6.0.1 (and was a security hazard under PyYAML 5).
    - `self.config` re-reads and re-parses the YAML file on every property access, and only reads 5 fields (`output_directory`, `alpha_*`, `beta_*`, `historic_base_year`, `projection_year`) while ignoring file paths, `scenario`, `state_name`, etc.
    - **Fix:** Parse once in `__init__` with `yaml.safe_load()` and unify YAML and keyword-argument loading cleanly.
 
-4. **`ReadConfig.validate_directory()` parentheses bug & brittle validators** ([read_config.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/read_config.py#L509-L573))
+4. **`ReadConfig.validate_directory()` parentheses bug & brittle validators** ([read_config.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/read_config.py#L509-L573))
    - Line 521 writes `os.path.isdir(directory is False)` instead of `os.path.isdir(directory) is False`, silently returning `None` for nonexistent directories instead of raising `NotADirectoryError` (and causing a downstream `TypeError` in `os.path.join(None, ...)` before `Model.initialize()` can call `make_dir()`).
    - `validate_float()` / `validate_int()` only catch `TypeError`, letting raw `ValueError` escape on bad strings; `scenario=None` / `state_name=None` crash on `.lower()`.
    - **Fix:** Fix the condition, catch `(TypeError, ValueError)`, and auto-create or explicitly validate `output_directory` consistently.
 
-5. **`suitability_estimator()` 1D index wrap-around bug** ([downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L366-L382))
+5. **`suitability_estimator()` 1D index wrap-around bug** ([downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L366-L382))
    - Adding 1D `ind_diffs` to `element` without 2D `(row, col)` bounds checking silently wraps negative indices to the bottom of the raster (confirmed: returned `1000.0` instead of `0.0`) and wraps column underflow/overflow into adjacent rows (confirmed: returned `500.0` instead of `0.0`).
    - Safe on Zenodo 100 km inputs only because all 51 states happen to have >= 100-pixel margins, but silently corrupts outputs whenever `kernel_distance_meters` exceeds the raster padding (e.g., 150 km sensitivity runs!).
    - **Fix:** Perform 2D bounded convolution (or explicit `(0 <= r < H) & (0 <= c < W)` masking).
 
-6. **`raster_to_csv(..., export_value_only=False)` crashes with length mismatch** ([downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L298-L306))
+6. **`raster_to_csv(..., export_value_only=False)` crashes with length mismatch** ([downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L298-L306))
    - `grid_coordinates_array` contains all full-raster cells (e.g., 48,399 for DC) while `input_array` contains only `within_indices` (161), raising `ValueError: All arrays must be of the same length`.
    - **Fix:** Slice `grid_coordinates_array[within_indices, :2]` before constructing the DataFrame.
 
-7. **Dangling `MemoryFile` handles and unclosed file descriptors** ([downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L53-L92), [downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L199-L222), [read_config.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/read_config.py#L260))
+7. **Dangling `MemoryFile` handles and unclosed file descriptors** ([downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L53-L92), [downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L199-L222), [read_config.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/read_config.py#L260))
    - `array_to_raster_memory`, `array2d_to_raster_memory`, `mosaic_memory`, and `mask_raster_memory` exit `with MemoryFile() as memfile:` before returning the opened `DatasetReader` (leaving a dangling handle to an unlinked `/vsimem/` buffer).
    - `mosaic()` leaks every opened input dataset; `ReadConfig.__init__` opens `self.template_raster_object` and never closes it; `ProcessStep` discards the two in-memory rasters returned by `pop_projection()`; `downscale_projection.py` & `pop_min_function` leak `pathos` `ProcessingPool` workers (emitting `ResourceWarning: unclosed running multiprocessing pool` even in the 4-test unit suite!).
    - **Fix:** Use context managers everywhere, return NumPy arrays + raster profiles internally rather than `MemoryFile` datasets, and eliminate `pathos` pools altogether (see P2).
 
-8. **Global root logger hijacking & `logging.shutdown()`** ([logger.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/logger.py#L30-L75))
+8. **Global root logger hijacking & `logging.shutdown()`** ([logger.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/logger.py#L30-L75))
    - `Logger` attaches handlers to the global root logger and `close_logger()` deletes **all** root handlers (including caller/pytest/notebook handlers) and invokes `logging.shutdown()`.
    - **Fix:** Use a package-scoped logger `logging.getLogger("population_gravity")`, remove only handlers created by that `Model` instance, and never call `logging.shutdown()`.
 
-9. **Division-by-zero & infinite-loop/NaN hazards in allocation & decline loop** ([downscale_projection.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_projection.py#L156-L177), [downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L530-L547))
+9. **Division-by-zero & infinite-loop/NaN hazards in allocation & decline loop** ([downscale_projection.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_projection.py#L156-L177), [downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L530-L547))
    - `tot_suitability == 0` yields all-`NaN` population estimates; `new_tot_suitability == 0` inside the `negative_mod` `while` loop produces `NaN`s (or stalls if `pop_t2 <= 0`).
    - **Fix:** Guard `pop_change == 0` (early return `pop_first_year.copy()`), handle `pop_t2 <= 0` (set all cells to 0), validate `tot_suitability > 0` and `new_tot_suitability > 0` with an explicit fallback and iteration cap.
 
-10. **Broken `example.py` and out-of-sync `README.md`** ([example.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/example.py#L62-L63), [README.md](file:///Users/d3y010/repos/github/population_gravity/README.md#L73))
+10. **Broken `example.py` and out-of-sync `README.md`** ([example.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/example.py#L62-L63), [README.md](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/README.md#L73))
     - `example.py` passes removed kwargs `projection_end_year` and `time_step` to `Model.__init__`, and hardcodes author-specific paths (`/Users/d3y010/...`).
 
 ---
@@ -164,21 +168,21 @@ All 10 items below were live-reproduced by [run_diagnostics.py](file:///Users/d3
    - This single pathology directly causes the **62.6-person closed-loop divergence in Vermont 2100 Rural** (Section 1.3) and breaks naive FFT acceleration.
    - **Recommended v2 fix:** Apply a physically meaningful population floor/threshold (e.g., `pop < pop_min_threshold` such as `1.0` or `1e-2` person treated as uninhabited, or smooth $(p + \epsilon)^\alpha$ with $\epsilon = 1.0$) and zero sub-threshold residuals after decline iterations.
 
-2. **`array_to_raster()` template mask-value leakage outside `within_indices` (all 51 states)** ([downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L135-L144))
+2. **`array_to_raster()` template mask-value leakage outside `within_indices` (all 51 states)** ([downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L135-L144))
    - `array_to_raster()` copies `historical_suitability_raster` and overwrites only `within_indices`. Because every state's mask raster has `45` (DC) to `32,691` (Alaska) valid non-nodata pixels *outside* `within_indices`, **every output population GeoTIFF contains raw suitability mask fractions (`0.0–1.0`) masquerading as population counts** (e.g., `487.8` phantom people in Vermont, `2,661` in California, `3,040` in Maine).
    - When neighboring states are mosaicked for `2030..2100`, overlapping leaked border pixels make results depend on the arbitrary alphabetical merge order (demonstrated on DC 2030: swapping Maryland/Virginia order changed DC Urban error from `0.868` to `0.000`!).
    - **Recommended v2 fix:** Initialize output arrays with `np.full(..., nodata, dtype=np.float32)` instead of copying the mask raster!
 
-3. **Severe sparsity collapse & comment/code mismatch in `negative_mod`** ([downscale_projection.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_projection.py#L129-L177))
+3. **Severe sparsity collapse & comment/code mismatch in `negative_mod`** ([downscale_projection.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_projection.py#L129-L177))
    - On any urban growth followed by mild decline, reciprocating suitability (`1 / suitability`) concentrates decline onto low-suitability fringe cells and zeroes out >95% of urban cells in one decade (e.g., Vermont urban active cells jump `944 → 22,205` in 2020, then collapse to `931` in 2030 on just a `-1.3%` urban decline; Hawaii collapses `14,251 → 813` by 2100).
    - Line 138 comments *"change the mask value of the above cells to 1"* while line 139 actually assigns `cur_points_mask.mean()`.
    - **Recommended v2 review:** Document explicitly; consider whether population decline should instead scale proportionally or use damped inverse suitability.
 
-4. **Implicit `alpha == 0.0` weighting of uninhabited/ocean cells via `pow(NaN, 0.0) == 1.0`** ([downscale_utilities.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_utilities.py#L384-L391))
+4. **Implicit `alpha == 0.0` weighting of uninhabited/ocean cells via `pow(NaN, 0.0) == 1.0`** ([downscale_utilities.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_utilities.py#L384-L391))
    - Replacing `0.0` with `np.nan` before `np.power(pop, alpha)` relies on IEEE-754 `pow(NaN, 0.0) == 1.0`, giving every empty land, ocean, and Canadian border cell within 100 km full distance weight `1.0` whenever `alpha == 0.0` (which occurs in all 51 states in SSP3 2050–2100). Setting `0^0 = 0` changes Vermont 2050 Urban by `max_abs = 48.66` (`MAE = 0.030`).
    - **Recommended fix:** Make `alpha == 0` behavior explicit rather than an accidental IEEE-754 side effect.
 
-5. **Calibration optimizer improvements** ([downscale_calibrate.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/downscale_calibrate.py#L39-L42))
+5. **Calibration optimizer improvements** ([downscale_calibrate.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/downscale_calibrate.py#L39-L42))
    - `scipy.optimize.minimize(..., method="SLSQP", tol=0.001, options={'eps': 0.01, 'ftol': 0.01})` passes conflicting `tol` and `ftol`, uses coarse finite differences (`eps=0.01`) on a non-smooth L1 objective, and drops precision by storing pass-one grid points in `float32`.
    - On DC Urban calibration, derivative-free `Powell` achieved a lower objective (`48,862.90`) than both `SLSQP` (`48,863.05`) and the published optimum (`48,863.05`).
 
@@ -186,7 +190,7 @@ All 10 items below were live-reproduced by [run_diagnostics.py](file:///Users/d3
 
 ### P2 — Performance & Memory Scaling (12×–450× Verified Speedup Opportunity)
 
-Stage-by-stage profiling from Suite 4 of [diagnostics_v1.1.2.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/diagnostics_v1.1.2.json) (plus California 2020 scale profiling):
+Stage-by-stage profiling from Suite 4 of [diagnostics_v1.1.2.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/diagnostics_v1.1.2.json) (plus California 2020 scale profiling):
 
 | State | Within Cells | Total Raster Cells | Coords CSV (MB) | Untouched `all_index` + `cKDTree` (s) | Analytic Kernel (s) | Kernel Speedup | Untouched `pathos` Suitability (s) | Hybrid FFT Suitability (s) | Suitability Speedup | Max Rel. Diff |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -207,11 +211,11 @@ Stage-by-stage profiling from Suite 4 of [diagnostics_v1.1.2.json](file:///Users
 
 ### P3 — Architecture, Packaging, Testing & CI Modernization
 
-1. **Packaging & Dependencies** ([setup.py](file:///Users/d3y010/repos/github/population_gravity/setup.py), [requirements.txt](file:///Users/d3y010/repos/github/population_gravity/requirements.txt))
+1. **Packaging & Dependencies** ([setup.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/setup.py), [requirements.txt](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/requirements.txt))
    - `python_requires='>=3.6.*'` is an **invalid PEP 440 specifier** (`InvalidSpecifier` under `packaging` / modern `pip` and `setuptools`); change to `>=3.10`.
    - Remove unused `xarray` dependency (declared in `setup.py` & `requirements.txt`, imported in **0 files**).
    - Remove legacy `PyYAML~=5.4.1` pin (incompatible with modern Python/Cython) and drop `pathos` once P2 replaces `ProcessingPool`.
-   - Replace all 12 deprecated `pkg_resources` calls ([data_prep.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/data_prep.py#L3), [test_projection_outputs.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/tests/test_projection_outputs.py#L11)) with stdlib `importlib.resources`.
+   - Replace all 12 deprecated `pkg_resources` calls ([data_prep.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/data_prep.py#L3), [test_projection_outputs.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/tests/test_projection_outputs.py#L11)) with stdlib `importlib.resources`.
    - Migrate `setup.py` + `MANIFEST.in` + `requirements.txt` to a single `pyproject.toml`.
 
 2. **Architecture & Code Quality** (2,355 LOC across 9 files; **0/77 functions type-annotated**)
@@ -220,16 +224,16 @@ Stage-by-stage profiling from Suite 4 of [diagnostics_v1.1.2.json](file:///Users
    - Fix public API typos (`df_indicies`, `vaild_coordinates_csv`, `cablibration`) with deprecation shims if backwards compatibility is needed.
    - Clean up placeholder docstrings (`data_prep.py:170 """asdf"""`, unresolved `TODO`s in `downscale_calibrate.py` and `downscale_utilities.py`).
 
-3. **Testing & CI Modernization** ([test_projection_outputs.py](file:///Users/d3y010/repos/github/population_gravity/population_gravity/tests/test_projection_outputs.py), [build.yml](file:///Users/d3y010/repos/github/population_gravity/.github/workflows/build.yml))
+3. **Testing & CI Modernization** ([test_projection_outputs.py](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/population_gravity/tests/test_projection_outputs.py), [build.yml](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/.github/workflows/build.yml))
    - Currently only 4 unit tests exist (all testing a single Vermont SSP2 2020 step), backed by **71.06 MB** of uncompressed committed GeoTIFFs and CSVs! Compressing fixtures (or synthesizing small unit-test grids + running SSP3 Zenodo benchmarks locally/in integration CI) will cut repo bloat dramatically.
    - Add unit tests covering: calibration, YAML config, `negative_mod` edge cases, `alpha == 0`, `alpha < 0`, `RuralPop == 0`, 2D boundary clipping, multi-decade chaining, neighbor mosaicking (including Alaska/Hawaii), and `raster_to_csv`.
-   - Upgrade [.github/workflows/build.yml](file:///Users/d3y010/repos/github/population_gravity/.github/workflows/build.yml) from obsolete `actions/checkout@v1`, `actions/setup-python@master`, Python 3.9, `python setup.py install`, and `codecov-action@v1` to current Actions (`v4`/`v5`), Python 3.11–3.13 matrix, `pip install -e .`, and `pytest`.
+   - Upgrade [.github/workflows/build.yml](https://github.com/IMMM-SFA/population_gravity/blob/ddbe7dcf268aa174d248f94bedd3e9b67fd6141b/.github/workflows/build.yml) from obsolete `actions/checkout@v1`, `actions/setup-python@master`, Python 3.9, `python setup.py install`, and `codecov-action@v1` to current Actions (`v4`/`v5`), Python 3.11–3.13 matrix, `pip install -e .`, and `pytest`.
 
 ---
 
 ## 3. All-51-Region Zenodo Data Consistency Audit
 
-From Suite 5 of [diagnostics_v1.1.2.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/diagnostics_v1.1.2.json):
+From Suite 5 of [diagnostics_v1.1.2.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/diagnostics_v1.1.2.json):
 - **Archive completeness:** All **51/51 regions** have complete 2000/2010 inputs, `SSP2`/`SSP3`/`SSP5` parameters and projections, and all 27 SSP3 reference GeoTIFFs (`2020–2100`).
 - **Space vs. underscore filenames:** **11/51 regions** (`district_of_columbia`, `new_hampshire`, `new_jersey`, `new_mexico`, `new_york`, `north_carolina`, `north_dakota`, `rhode_island`, `south_carolina`, `south_dakota`, `west_virginia`) use spaces in filenames inside underscore-named directories.
 - **CRS diversity:** 49 CONUS regions use `ESRI:102003`; `alaska` uses `EPSG:3338`; `hawaii` uses `ESRI:102007`.
@@ -286,11 +290,11 @@ All **P0**, **P2**, **P1 (`legacy_compat`)**, and **P3** items from Section 2 ha
 - **End-to-end `Model.calibrate()`** (previously crashed in `__init__` and `initialize()`): now runs in **1.5s** per state without requiring `grid_coordinates_file`, recovering published parameters on DC (`AU=2.000, BU=1.501` vs `2.000, 1.500`) and Rhode Island (`AU=2.000, BU=0.462, AR=-0.342, BR=0.996` vs `2.000, 0.461, -0.342, 0.996`).
 - **v2 Scientific Mode (`legacy_compat=False`)**: verified on Vermont 2050 Rural — conserves exact mass (`340,611.09`), eliminates all `536` leaked mask pixels (`0` non-nodata outside `within_indices`), and enforces `pop_min_threshold = 1e-2` (`min_pos = 1.001e-2`), preventing `alpha < 0` microscopic dust blowups.
 - **Unit Test Suite**: expanded from 4 tests (8.75s with pool leak warnings) to **14 tests passing in 1.70s with zero package warnings**.
-- **Diagnostic Telemetry**: [diagnostics_v1.2.0.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/diagnostics_v1.2.0.json) — all 19/19 codebase bug probes fixed (`0` packaging/CI/`pkg_resources`/`yaml.load` findings remaining; only static Zenodo CSV archival note #20 remains, handled safely in `data_prep.get_state_neighbors()`).
+- **Diagnostic Telemetry**: [diagnostics_v1.2.0.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/diagnostics_v1.2.0.json) — all 19/19 codebase bug probes fixed (`0` packaging/CI/`pkg_resources`/`yaml.load` findings remaining; only static Zenodo CSV archival note #20 remains, handled safely in `data_prep.get_state_neighbors()`).
 
 ### 5.3 Full 51-Region National SSP3 Sweep (`2020–2100`)
 
-Recorded in [ssp3_all51_v1.2.0.json](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/ssp3_all51_v1.2.0.json) & [ssp3_all51_v1.2.0.csv](file:///Users/d3y010/repos/github/population_gravity/benchmarks/baselines/ssp3_all51_v1.2.0.csv) across all **51 regions × 9 decades = 459 steps / 1,377 evaluated rasters** (`teacher_forced`, single-process `--in-process`, default `legacy_compat=True`):
+Recorded in [ssp3_all51_v1.2.0.json](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/ssp3_all51_v1.2.0.json) & [ssp3_all51_v1.2.0.csv](https://github.com/IMMM-SFA/population_gravity/blob/main/benchmarks/baselines/ssp3_all51_v1.2.0.csv) across all **51 regions × 9 decades = 459 steps / 1,377 evaluated rasters** (`teacher_forced`, single-process `--in-process`, default `legacy_compat=True`):
 
 - **Runtime & Stability:** **13.48 minutes (809.0 s)** total wall time (**median 0.404 s/step**; excluding Alaska's 8.36M-pixel / 1.51M-cell grid at 304.3 s, all 50 remaining regions completed in **8.41 minutes**). **Zero NaNs, zero Inf, zero negative cells** across all 1,377 rasters.
 

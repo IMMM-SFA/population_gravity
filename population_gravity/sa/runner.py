@@ -1,19 +1,12 @@
-"""Parallel, checkpointed, macOS-spawn-safe Global Sensitivity Analysis runner.
+"""Run the global sensitivity analysis in parallel, with a checkpoint for each state.
 
-Orchestrates:
-- Morris elementary-effects screening (``SALib.analyze.morris``)
-- Saltelli/Sobol variance decomposition with explicit second-order ``S2``
-  (``SALib.analyze.sobol``, ``calc_second_order=True``), 95% bootstrap CIs,
-  3rd+ higher-order residuals ``H3+``, and sub-sample convergence diagnostics
-- Borgonovo moment-independent ``delta`` (``SALib.analyze.delta``) on the
-  independent ``2N`` base Sobol draws (zero extra model evaluations)
-- Native 1 km spatial ensemble uncertainty maps + Lorenz & Zipf envelopes
-- Coarsened 5 km / 10 km tile-level vectorized Jansen Sobol maps
-- Spatial PCA (EOF1–EOF5) + generalized multivariate Sobol indices
+For each state this runs the Morris and Sobol samples through the simulator, then
+computes Morris, Sobol and Borgonovo indices for every metric and decade, ensemble
+statistics for every cell, and Sobol indices and spatial modes for tiles.
 
-CLI usage::
+Run from the command line with::
 
-    python -m population_gravity.sa.runner --states all --N 512 --workers 12
+    python -m population_gravity.sa --states all --N 512 --workers 12
 """
 
 from __future__ import annotations
@@ -649,7 +642,27 @@ def is_state_complete(
     morris_r: int,
     seed: int,
 ) -> bool:
-    """Return True if ``state_dir`` contains a valid completed checkpoint matching ``(N, morris_r, seed)``."""
+    """Check whether a directory holds a finished run with matching settings.
+
+    Only ``N``, ``morris_r`` and ``seed`` are compared. A change to any other setting is not
+    detected.
+
+    Parameters
+    ----------
+    state_dir
+        Directory of the state's results.
+    N
+        Expected Sobol base sample size.
+    morris_r
+        Expected number of Morris trajectories.
+    seed
+        Expected random seed.
+
+    Returns
+    -------
+    bool
+        ``True`` if every result file exists and the settings match.
+    """
     manifest_path = state_dir / "run_manifest.json"
     if not manifest_path.is_file():
         return False
@@ -697,7 +710,52 @@ def run_state_gsa(
     show_progress: bool = True,
     ctx_override: Optional[StateContext] = None,
 ) -> Dict[str, Any]:
-    """Execute the full 9-factor, 9-decade Global Sensitivity Analysis for a single state."""
+    """Run the full sensitivity analysis for one state and save the results.
+
+    Parameters
+    ----------
+    state
+        State folder name, lowercase with underscores.
+    output_root
+        Directory for results. Files go in a subdirectory named after the state.
+    N
+        Sobol base sample size. Use a power of two. Each state needs ``20 * N`` simulations.
+    morris_r
+        Number of Morris trajectories. Each adds 10 simulations.
+    n_workers
+        Number of worker processes. Use 1 to run in the current process.
+    seed
+        Random seed for sampling and bootstrapping.
+    calc_second_order
+        Compute second-order indices.
+    num_resamples
+        Bootstrap resamples for confidence intervals. Capped at 200 for Morris, convergence
+        and spatial modes, and at 100 for Borgonovo delta.
+    snapshot_decades
+        Years for which maps and Borgonovo delta are computed.
+    data_dir
+        Archive directory. See ``resolve_data_dir()``.
+    tile_km
+        Tile size in cells. Defaults to 5 or 10 depending on the state.
+    pop_min_threshold
+        v2-mode population threshold.
+    resume
+        Return the saved result if ``is_state_complete()`` finds one.
+    show_progress
+        Show progress bars.
+    ctx_override
+        Use these state inputs instead of loading them. Intended for tests.
+
+    Returns
+    -------
+    dict
+        The run manifest: settings, state statistics, timings, versions and mass error.
+
+    Raises
+    ------
+    RuntimeError
+        If any metric is not finite.
+    """
     st = state.strip().lower()
     state_dir = Path(output_root) / st
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -972,7 +1030,38 @@ def run_multi_state_gsa(
     resume: bool = True,
     show_progress: bool = True,
 ) -> Dict[str, Dict[str, Any]]:
-    """Run checkpointed GSA sequentially across multiple states (parallel within each state)."""
+    """Run the sensitivity analysis for several states, one after another.
+
+    Also writes ``multi_state_manifest.json`` to ``output_root``.
+
+    Parameters
+    ----------
+    states
+        States to run.
+    output_root
+        Directory for results.
+    N
+        Sobol base sample size. Use a power of two. Each state needs ``20 * N`` simulations.
+    morris_r
+        Number of Morris trajectories. Each adds 10 simulations.
+    n_workers
+        Number of worker processes used within each state.
+    seed
+        Random seed.
+    num_resamples
+        Bootstrap resamples for confidence intervals.
+    data_dir
+        Archive directory. See ``resolve_data_dir()``.
+    resume
+        Skip states that already have matching results.
+    show_progress
+        Show progress bars.
+
+    Returns
+    -------
+    dict of str to dict
+        Run manifest of each state.
+    """
     out_root = Path(output_root)
     out_root.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
@@ -1012,7 +1101,27 @@ def load_state_results(
     state: str,
     output_root: str | Path = Path("notebooks/sa_outputs"),
 ) -> Dict[str, Any]:
-    """Load all saved GSA checkpoint tables & spatial arrays for ``state``."""
+    """Load everything saved by ``run_state_gsa()`` for one state.
+
+    Parameters
+    ----------
+    state
+        State name.
+    output_root
+        Directory that holds the results.
+
+    Returns
+    -------
+    dict
+        ``manifest``, ``sobol_samples``, ``sobol_metrics``, ``sobol_indices``,
+        ``sobol_s2``, ``variance_budgets``, ``morris_indices``, ``delta_indices``,
+        ``convergence``, ``spatial_1km`` and ``spatial_tiles``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If there is no completed run for the state.
+    """
     state_dir = Path(output_root) / state.strip().lower()
     if not (state_dir / "run_manifest.json").is_file():
         raise FileNotFoundError(f"No completed GSA results found in {state_dir}")
@@ -1058,6 +1167,13 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
+    """Run the command-line interface.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments. Defaults to ``sys.argv[1:]``.
+    """
     args = _parse_args(argv)
     states = list(DEFAULT_STATES) if args.states == ["all"] else [s.lower() for s in args.states]
     run_multi_state_gsa(

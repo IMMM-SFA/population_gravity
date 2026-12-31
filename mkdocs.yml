@@ -1,0 +1,168 @@
+# Built with Zensical, which reads this file. Material for MkDocs can also build it.
+site_name: population_gravity
+site_url: https://immm-sfa.github.io/population_gravity/
+site_description: Downscale state-level urban and rural population projections to a 1 km grid with a gravity model.
+repo_url: https://github.com/IMMM-SFA/population_gravity
+repo_name: IMMM-SFA/population_gravity
+edit_uri: edit/main/docs/
+copyright: BSD 2-Clause license. Developed by the IM3 project at Pacific Northwest National Laboratory and collaborators.
+
+theme:
+  name: material
+  custom_dir: overrides
+  logo: assets/img/logo.svg
+  favicon: assets/img/favicon.svg
+  font: false
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/theme-light-dark
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Follow system setting
+  features:
+    - content.action.edit
+    - content.code.copy
+    - content.tooltips
+    - navigation.footer
+    - navigation.instant
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - search.suggest
+    - toc.follow
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install: getting-started/installation.md
+      - Quickstart: getting-started/quickstart.md
+  - Guide:
+      - How the model works: guide/how-it-works.md
+      - Inputs: guide/inputs.md
+      - Parameters: guide/parameters.md
+      - Outputs: guide/outputs.md
+      - Calibrate parameters: guide/calibration.md
+      - Run several decades: guide/multi-decade.md
+  - Benchmarks:
+      - Benchmark results: validation/benchmarks.md
+      - Run the benchmarks: validation/run-benchmarks.md
+      - Full diagnostic report: DIAGNOSTIC_REPORT.md
+  - Sensitivity analysis:
+      - Approach: sensitivity/approach.md
+      - Sensitivity results: sensitivity/results.md
+      - Run the analysis: sensitivity/run.md
+      - Original walkthrough: GLOBAL_SENSITIVITY_ANALYSIS_WALKTHROUGH.md
+  - API reference:
+      - Overview: api/index.md
+      - Core:
+          - Model: api/model.md
+          - ReadConfig: api/read_config.md
+          - Projection: api/projection.md
+          - Calibration: api/calibration.md
+          - Suitability and rasters: api/utilities.md
+          - Neighbor mosaics: api/data_prep.md
+          - Logging: api/logger.md
+      - Sensitivity analysis:
+          - Factors and samples: api/sa_problem.md
+          - Runner: api/sa_runner.md
+          - Engine: api/sa_engine.md
+          - Metrics: api/sa_metrics.md
+          - Plotting: api/sa_plotting.md
+  - About:
+      - Cite: about/cite.md
+      - Changelog: about/changelog.md
+      - Contribute to the docs: about/contributing.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          inventories:
+            - https://docs.python.org/3/objects.inv
+            - https://numpy.org/doc/stable/objects.inv
+            - https://pandas.pydata.org/docs/objects.inv
+            - https://matplotlib.org/stable/objects.inv
+          options:
+            docstring_style: numpy
+            docstring_section_style: table
+            filters: ["!^_"]
+            heading_level: 2
+            members_order: source
+            merge_init_into_class: true
+            separate_signature: true
+            show_if_no_docstring: false
+            show_root_toc_entry: false
+            show_signature_annotations: true
+            show_source: true
+            show_symbol_type_heading: true
+            signature_crossrefs: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      check_paths: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra_css:
+  - assets/vendor/overpass/overpass.css
+  - assets/vendor/katex/katex.min.css
+  - assets/css/site.css
+
+extra_javascript:
+  - assets/vendor/katex/katex.min.js
+  - assets/vendor/katex/auto-render.min.js
+  - path: assets/js/site.js
+    type: module
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/IMMM-SFA/population_gravity
+      name: population_gravity on GitHub
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

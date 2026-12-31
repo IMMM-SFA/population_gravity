@@ -1,4 +1,4 @@
-"""Vectorized spatial distribution metrics, tile aggregation, and spatial Sobol estimators."""
+"""Spatial distribution metrics, tile aggregation and spatial Sobol estimators."""
 
 from __future__ import annotations
 
@@ -85,7 +85,37 @@ HEADLINE_METRICS: Tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class MetricBaseline:
-    """Precomputed static geometry & 2010 baseline arrays for fast metric evaluation."""
+    """Geometry and 2010 reference values needed to compute the metrics quickly.
+
+    Attributes
+    ----------
+    n_within : int
+        Number of state cells.
+    box_shape : tuple of int
+        Shape of the state's bounding box.
+    local_rows : numpy.ndarray
+        Row of each state cell within the bounding box.
+    local_cols : numpy.ndarray
+        Column of each state cell within the bounding box.
+    within_box_mask : numpy.ndarray
+        ``True`` for state cells within the bounding box.
+    queen_s0 : float
+        Number of ordered pairs of adjacent state cells, counting diagonals.
+    rows_km : numpy.ndarray
+        Vertical position of each state cell in kilometres.
+    cols_km : numpy.ndarray
+        Horizontal position of each state cell in kilometres.
+    base_centroid_total : tuple of float
+        2010 center of total population, in kilometres.
+    base_centroid_urban : tuple of float
+        2010 center of urban population, in kilometres.
+    base_shares_total : numpy.ndarray
+        2010 share of the state's total population in each cell.
+    base_shares_urban : numpy.ndarray
+        2010 share of the state's urban population in each cell.
+    base_shares_rural : numpy.ndarray
+        2010 share of the state's rural population in each cell.
+    """
 
     n_within: int
     # Tight bounding-box local coordinates for fast 2D Queen-contiguity Moran's I
@@ -112,7 +142,26 @@ def build_metric_baseline(
     urban_2010_w: np.ndarray,
     rural_2010_w: np.ndarray,
 ) -> MetricBaseline:
-    """Precompute geometry, Queen contiguity S0, and 2010 reference shares/centroids."""
+    """Precompute the geometry and 2010 reference values used by the metrics.
+
+    Parameters
+    ----------
+    rows_w
+        Row of each state cell.
+    cols_w
+        Column of each state cell.
+    res_m
+        Cell size as ``(x, y)`` in metres.
+    urban_2010_w
+        2010 urban population of each state cell.
+    rural_2010_w
+        2010 rural population of each state cell.
+
+    Returns
+    -------
+    MetricBaseline
+        The reference values.
+    """
     rows_w = np.asarray(rows_w, dtype=np.int64)
     cols_w = np.asarray(cols_w, dtype=np.int64)
     r_min, r_max = int(rows_w.min()), int(rows_w.max())
@@ -191,12 +240,34 @@ def _gini_top1_p99(values: np.ndarray) -> Tuple[float, float, float]:
 
 
 def spatial_gini(values: np.ndarray) -> float:
-    """Exact spatial Gini coefficient over 1D within-state cell values."""
+    """Compute the Gini coefficient of population across cells.
+
+    Parameters
+    ----------
+    values
+        Population of each state cell.
+
+    Returns
+    -------
+    float
+        0 when every cell holds the same population, approaching 1 when one cell holds all.
+    """
     return _gini_top1_p99(np.asarray(values, dtype=np.float64))[0]
 
 
 def normalized_entropy(values: np.ndarray) -> float:
-    """Normalized Shannon spatial entropy in ``[0, 1]``."""
+    """Compute Shannon entropy of population shares, divided by its maximum.
+
+    Parameters
+    ----------
+    values
+        Population of each state cell.
+
+    Returns
+    -------
+    float
+        1 when population is spread evenly, 0 when it is all in one cell.
+    """
     arr = np.asarray(values, dtype=np.float64)
     n = arr.size
     if n <= 1:
@@ -213,7 +284,20 @@ def normalized_entropy(values: np.ndarray) -> float:
 
 
 def active_footprint_fraction(values: np.ndarray, threshold: float = 1.0) -> float:
-    """Fraction of within-state cells with population >= ``threshold``."""
+    """Compute the share of cells with at least a given population.
+
+    Parameters
+    ----------
+    values
+        Population of each state cell.
+    threshold
+        Smallest population that counts as settled.
+
+    Returns
+    -------
+    float
+        Share of cells, from 0 to 1.
+    """
     arr = np.asarray(values, dtype=np.float64)
     if arr.size == 0:
         return 0.0
@@ -221,7 +305,20 @@ def active_footprint_fraction(values: np.ndarray, threshold: float = 1.0) -> flo
 
 
 def global_morans_i_queen(values_w: np.ndarray, base: MetricBaseline) -> float:
-    """Exact 8-neighbor Queen-contiguity Global Moran's I via fast 2D box slicing."""
+    """Compute global Moran's I with the eight surrounding cells as neighbors.
+
+    Parameters
+    ----------
+    values_w
+        Population of each state cell.
+    base
+        Reference values from ``build_metric_baseline()``.
+
+    Returns
+    -------
+    float
+        Positive when similar cells cluster, near 0 when there is no pattern.
+    """
     if base.queen_s0 <= 0.0 or base.n_within <= 1:
         return 0.0
     arr = np.asarray(values_w, dtype=np.float64)
@@ -247,7 +344,24 @@ def centroid_shift_and_dispersion(
     base: MetricBaseline,
     ref_centroid: Tuple[float, float],
 ) -> Tuple[float, float]:
-    """Return ``(centroid_shift_km, dispersion_radius_km)`` for within-state population."""
+    """Compute how far the population center has moved and how spread out population is.
+
+    Parameters
+    ----------
+    values_w
+        Population of each state cell.
+    base
+        Reference values from ``build_metric_baseline()``.
+    ref_centroid
+        Reference center, in kilometres.
+
+    Returns
+    -------
+    shift_km : float
+        Distance between the population center and ``ref_centroid``.
+    dispersion_km : float
+        Population-weighted standard distance from the population center.
+    """
     arr = np.asarray(values_w, dtype=np.float64)
     total = float(arr.sum())
     if total <= 0.0:
@@ -262,7 +376,20 @@ def centroid_shift_and_dispersion(
 
 
 def duncan_redistribution_index(values_w: np.ndarray, base_shares: np.ndarray) -> float:
-    """Duncan dissimilarity / spatial redistribution index in ``[0, 1]`` relative to 2010."""
+    """Compute the share of population that would have to move to match a reference pattern.
+
+    Parameters
+    ----------
+    values_w
+        Population of each state cell.
+    base_shares
+        Reference share of population in each cell.
+
+    Returns
+    -------
+    float
+        0 when the pattern matches the reference, 1 when there is no overlap.
+    """
     arr = np.asarray(values_w, dtype=np.float64)
     total = float(arr.sum())
     if total <= 0.0:
@@ -271,7 +398,20 @@ def duncan_redistribution_index(values_w: np.ndarray, base_shares: np.ndarray) -
 
 
 def urban_rural_correlation(urban_w: np.ndarray, rural_w: np.ndarray) -> float:
-    """Pearson correlation between within-state 1 km urban and rural population arrays."""
+    """Compute the Pearson correlation between urban and rural population across cells.
+
+    Parameters
+    ----------
+    urban_w
+        Urban population of each state cell.
+    rural_w
+        Rural population of each state cell.
+
+    Returns
+    -------
+    float
+        Correlation from -1 to 1, or 0 if either input is constant.
+    """
     u = np.asarray(urban_w, dtype=np.float64)
     r = np.asarray(rural_w, dtype=np.float64)
     u_c = u - u.mean()
@@ -288,7 +428,22 @@ def compute_all_metrics(
     rural_w: np.ndarray,
     base: MetricBaseline,
 ) -> np.ndarray:
-    """Compute the full vector of 23 spatial distribution metrics (aligned with ``METRIC_NAMES``)."""
+    """Compute all 23 metrics.
+
+    Parameters
+    ----------
+    urban_w
+        Urban population of each state cell.
+    rural_w
+        Rural population of each state cell.
+    base
+        Reference values from ``build_metric_baseline()``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Metric values in the order of ``METRIC_NAMES``.
+    """
     u = np.asarray(urban_w, dtype=np.float64)
     r = np.asarray(rural_w, dtype=np.float64)
     t = u + r
@@ -356,7 +511,27 @@ def compute_all_metrics(
 
 @dataclass(frozen=True)
 class TileMapping:
-    """Mapping from 1 km within-state cells to regular macro-tiles (e.g., 5 km or 10 km)."""
+    """Mapping from state cells to larger square tiles.
+
+    Attributes
+    ----------
+    tile_km : int
+        Tile size in cells, which equals kilometres on a 1 km grid.
+    n_tiles : int
+        Number of tiles that contain state cells.
+    grid_shape : tuple of int
+        Shape of the tile grid.
+    cell_to_tile : numpy.ndarray
+        Tile number of each state cell.
+    tile_rows : numpy.ndarray
+        Row of each tile in the tile grid.
+    tile_cols : numpy.ndarray
+        Column of each tile in the tile grid.
+    tile_cell_counts : numpy.ndarray
+        Number of state cells in each tile.
+    origin_rc : tuple of int
+        Raster row and column of the tile grid's upper-left cell.
+    """
 
     tile_km: int
     n_tiles: int
@@ -369,7 +544,22 @@ class TileMapping:
 
 
 def build_tile_mapping(rows_w: np.ndarray, cols_w: np.ndarray, tile_km: int = 5) -> TileMapping:
-    """Assign within-state 1 km pixels to compact ``tile_km × tile_km`` tiles."""
+    """Assign state cells to square tiles.
+
+    Parameters
+    ----------
+    rows_w
+        Row of each state cell.
+    cols_w
+        Column of each state cell.
+    tile_km
+        Tile size in cells.
+
+    Returns
+    -------
+    TileMapping
+        The mapping.
+    """
     rows_w = np.asarray(rows_w, dtype=np.int64)
     cols_w = np.asarray(cols_w, dtype=np.int64)
     r_min, c_min = int(rows_w.min()), int(cols_w.min())
@@ -396,7 +586,20 @@ def build_tile_mapping(rows_w: np.ndarray, cols_w: np.ndarray, tile_km: int = 5)
 
 
 def aggregate_to_tiles(values_w: np.ndarray, tile_map: TileMapping) -> np.ndarray:
-    """Sum 1 km within-state cell populations into macro-tiles (float32)."""
+    """Sum cell populations within each tile.
+
+    Parameters
+    ----------
+    values_w
+        Population of each state cell.
+    tile_map
+        Mapping from ``build_tile_mapping()``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Population of each tile, as float32.
+    """
     return np.bincount(
         tile_map.cell_to_tile,
         weights=np.asarray(values_w, dtype=np.float64),
@@ -409,21 +612,30 @@ def vectorized_jansen_sobol(
     D: int,
     calc_second_order: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute exact SALib-equivalent Saltelli/Jansen ``(S1, ST)`` across all columns simultaneously.
+    """Compute first-order and total-order Sobol indices for many outputs at once.
+
+    Gives the same values as ``SALib.analyze.sobol.analyze`` without confidence intervals.
 
     Parameters
     ----------
-    Y_matrix:
-        2D array of shape ``(n_runs, n_outputs)`` aligned with ``SALib.sample.sobol.sample``.
-    D:
-        Number of input factors.
-    calc_second_order:
-        Must match the ``calc_second_order`` setting used during Saltelli sampling.
+    Y_matrix
+        Model outputs of shape ``(runs, outputs)``, in Saltelli sample order.
+    D
+        Number of factors.
+    calc_second_order
+        Whether the sample includes second-order rows.
 
     Returns
     -------
-    (S1, ST)
-        Arrays of shape ``(D, n_outputs)`` matching ``SALib.analyze.sobol.analyze``.
+    S1 : numpy.ndarray
+        First-order indices of shape ``(D, outputs)``.
+    ST : numpy.ndarray
+        Total-order indices of shape ``(D, outputs)``.
+
+    Raises
+    ------
+    ValueError
+        If the number of runs does not fit the sample design.
     """
     Y = np.asarray(Y_matrix, dtype=np.float64)
     if Y.ndim == 1:
@@ -472,12 +684,34 @@ def compute_spatial_pca_sobol(
     num_resamples: int = 200,
     seed: int = 2026,
 ) -> Dict[str, Any]:
-    """Compute Spatial PCA (EOFs) on tile ensembles and generalized multivariate Sobol indices.
+    """Find the main spatial modes of an ensemble and what drives them.
 
-    Follows Lamboni, Monod & Makowski (2011): fits EOF spatial basis vectors on the
-    independent base Sobol draws (``A`` and ``B``), projects ALL Saltelli draws onto the
-    leading EOFs, runs ``SALib.analyze.sobol.analyze`` on each PC score, and computes
-    eigenvalue-weighted generalized first-order and total-order Sobol indices.
+    Fits principal components to the independent A and B runs, projects every run onto
+    them, and computes Sobol indices for each component. Averaging the indices weighted by
+    explained variance gives generalized indices for the whole map, following Lamboni,
+    Monod and Makowski (2011).
+
+    Parameters
+    ----------
+    Y_tiles
+        Tile populations of shape ``(runs, tiles)``, in Saltelli sample order.
+    problem
+        SALib problem dictionary.
+    n_components
+        Number of components to keep.
+    calc_second_order
+        Whether the sample includes second-order rows.
+    num_resamples
+        Bootstrap resamples for confidence intervals.
+    seed
+        Random seed for the bootstrap.
+
+    Returns
+    -------
+    dict
+        Component loadings, explained variance, indices for each component
+        (``pc_S1``, ``pc_ST``, ``pc_S2`` and confidence intervals) and the generalized
+        indices ``generalized_S1`` and ``generalized_ST``.
     """
     from SALib.analyze import sobol as sobol_analyze
 

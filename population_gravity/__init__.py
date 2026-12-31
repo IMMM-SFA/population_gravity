@@ -1,11 +1,6 @@
-"""
-Module init
+"""Downscale state-level urban and rural population to a 1 km grid with a gravity model.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
-
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from population_gravity.main import Model
@@ -14,6 +9,6 @@ from population_gravity.read_config import ReadConfig
 from population_gravity.downscale_utilities import join_coords_to_value
 
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = ['Model', 'ProcessStep', 'ReadConfig', 'join_coords_to_value', '__version__']
