@@ -1,4 +1,4 @@
-"""Publication-grade visualization helpers for the 8-state Global Sensitivity Analysis."""
+"""Matplotlib figures for global sensitivity analysis results."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from population_gravity.sa.problem import (
 
 
 def apply_publication_style() -> None:
-    """Configure crisp, publication-ready Matplotlib defaults."""
+    """Set the Matplotlib defaults used by the figures in this module."""
     plt.rcParams.update(
         {
             "figure.dpi": 125,
@@ -124,7 +124,20 @@ def plot_8state_overview(
     results_by_state: Dict[str, Dict[str, Any]],
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 small multiples of 2010 1 km density + bottom bar of buffer-to-state pop ratios."""
+    """Map 2010 population density and compare each state's exterior buffer population.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig = plt.figure(figsize=(15.5, 9.2))
     gs = fig.add_gridspec(3, 4, height_ratios=[1.0, 1.0, 0.58], hspace=0.34, wspace=0.18)
@@ -182,7 +195,24 @@ def plot_convergence_and_runtime(
     decade: int = 2100,
     metrics: Sequence[str] = ("gini_total", "footprint_urban", "redistribution_total"),
 ) -> plt.Figure:
-    """Sobol convergence curves (N/8 -> N) with 95% CI ribbons + 8-state wall-clock throughput."""
+    """Plot total-order indices against sample size, and run time by state.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    focus_state
+        State whose convergence is plotted.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    metrics
+        Up to three metrics to plot. Convergence is stored for ``HEADLINE_METRICS`` only.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     fig, axes = plt.subplots(1, 4, figsize=(16.5, 4.2))
     conv = results_by_state[focus_state]["convergence"]
     sub_d = conv[conv["decade"] == decade]
@@ -251,7 +281,24 @@ def plot_morris_screening(
     decade: int = 2100,
     scatter_metrics: Sequence[str] = ("gini_total", "footprint_urban", "redistribution_total"),
 ) -> plt.Figure:
-    """Morris mu* vs sigma nonlinearity/interaction planes + signed mu directional heatmap."""
+    """Plot Morris importance against interaction strength, with effect direction.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    state
+        State to plot.
+    decade
+        Projection year to plot. Must be one of ``DECADES``.
+    scatter_metrics
+        Up to three metrics for the scatter panels.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     mor = results_by_state[state]["morris_indices"]
     sub = mor[mor["decade"] == decade]
 
@@ -343,7 +390,24 @@ def plot_sobol_s1_st_bars(
     decade: int = 2100,
     metrics: Sequence[str] = HEADLINE_METRICS,
 ) -> plt.Figure:
-    """2x4 grouped horizontal bar charts of S1 and ST with 95% bootstrap CI whiskers."""
+    """Compare first-order and total-order Sobol indices with 95% confidence intervals.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    state
+        State to plot.
+    decade
+        Projection year to plot. Must be one of ``DECADES``.
+    metrics
+        Metrics to plot, one panel each.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     sob = results_by_state[state]["sobol_indices"]
     bud = results_by_state[state]["variance_budgets"]
     sub = sob[sob["decade"] == decade]
@@ -408,7 +472,22 @@ def plot_variance_budgets_and_delta(
     decade: int = 2100,
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """Left: 8-state mean variance budget (S1 vs S2 vs H3+). Right: Sobol ST vs Borgonovo delta."""
+    """Plot the mean variance budget by metric, and total-order indices against Borgonovo delta.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.5, 5.3), gridspec_kw={"width_ratios": [1.25, 1.0]})
 
@@ -497,7 +576,24 @@ def plot_second_order_heatmaps_and_networks(
     metric: str = "gini_total",
     decade: int = 2100,
 ) -> plt.Figure:
-    """Top row: 9x9 S_ij heatmaps. Bottom row: circular S1/ST/S_ij interaction network graphs."""
+    """Plot pairwise interactions as heatmaps and as network diagrams.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    states
+        States to plot, in display order. States without results are skipped.
+    metric
+        Metric to plot.
+    decade
+        Projection year to plot. Must be one of ``DECADES``.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     ncols = len(avail)
     fig, axes = plt.subplots(2, ncols, figsize=(4.3 * ncols, 8.6))
@@ -612,7 +708,26 @@ def plot_conditional_response_surfaces(
         ("alpha_rural", "rural_decadal_rate"),
     ),
 ) -> plt.Figure:
-    """2x2 binned 2D conditional mean response surfaces exposing mechanistic nonlinearities."""
+    """Plot the mean response of a metric over pairs of factors.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    state
+        State to plot.
+    metric
+        Metric to plot.
+    decade
+        Projection year to plot. Must be one of ``DECADES``.
+    pairs
+        Up to four pairs of factor names, one panel each.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     X = results_by_state[state]["sobol_samples"]
     df_m = results_by_state[state]["sobol_metrics"]
     y = df_m.loc[df_m["decade"] == decade, metric].values
@@ -680,7 +795,22 @@ def plot_temporal_sobol_evolution(
     metric: str = "gini_total",
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 trajectories of ST(t) + non-additive interaction share (1 - sum S1) from 2020 to 2100."""
+    """Plot total-order indices and the non-additive variance share from 2020 to 2100.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    metric
+        Metric to plot.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.5, 7.6), sharex=True, sharey=True)
     axes_flat = axes.ravel()
@@ -742,7 +872,20 @@ def plot_cross_sector_emergence(
     results_by_state: Dict[str, Dict[str, Any]],
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """Compare 2020 (uncoupled single-step) vs 2100 (coupled 9-decade) cross-sector ST."""
+    """Compare how rural factors affect urban concentration, and the reverse, over time.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     rural_factors = ("alpha_rural", "beta_rural", "rural_decadal_rate")
     urban_factors = ("alpha_urban", "beta_urban", "urban_decadal_rate")
@@ -800,7 +943,22 @@ def plot_1km_uncertainty_panel(
     state: str = "vermont",
     decade: int = 2100,
 ) -> plt.Figure:
-    """4-panel native 1 km map: Ensemble Mean, 90% PI Width, CV, and P(Growth vs 2010)."""
+    """Map the ensemble mean, 90% interval width, relative uncertainty and growth probability.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    state
+        State to plot.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     sp = results_by_state[state]["spatial_1km"]
     prefix = f"total_{decade}"
 
@@ -844,7 +1002,22 @@ def plot_8state_1km_growth_prob_grid(
     decade: int = 2100,
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 native 1 km maps of P(Pop_2100 > Pop_2010) across all 8 target states."""
+    """Map the probability that each cell gains population relative to 2010.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.0, 7.6))
     axes_flat = axes.ravel()
@@ -892,7 +1065,24 @@ def plot_8state_dominant_driver_maps(
     setting: str = "total",
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 geography of the #1 Sobol ST driver on every 5/10 km tile across all 8 states."""
+    """Map the factor with the largest total-order index in each tile.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    setting
+        ``"total"`` or ``"urban"`` population.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.5, 8.2))
     axes_flat = axes.ravel()
@@ -947,7 +1137,24 @@ def plot_8state_spatial_interaction_maps(
     setting: str = "total",
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 maps of local higher-order interaction intensity (1 - sum S1) across all 8 states."""
+    """Map the share of variance in each tile that comes from interactions.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    setting
+        ``"total"`` or ``"urban"`` population.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.0, 7.6))
     axes_flat = axes.ravel()
@@ -991,7 +1198,22 @@ def plot_lorenz_and_zipf_envelopes(
     decade: int = 2100,
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 ensemble Lorenz curve fan charts (top) + Zipf density CCDFs (bottom) for 4 showcase or all 8."""
+    """Plot ensemble Lorenz curves against the 2010 curve.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.5, 7.6))
     axes_flat = axes.ravel()
@@ -1041,7 +1263,22 @@ def plot_zipf_density_envelopes(
     decade: int = 2100,
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """2x4 log-log empirical cell-density CCDF (Zipf) envelopes vs. 2010 historical distribution."""
+    """Plot ensemble cell-density exceedance curves against the 2010 curve.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(2, 4, figsize=(16.5, 7.2), sharex=True, sharey=True)
     axes_flat = axes.ravel()
@@ -1088,7 +1325,22 @@ def plot_spatial_pca_eof_panel(
     state: str = "california",
     decade: int = 2100,
 ) -> plt.Figure:
-    """Top row: EOF1–EOF3 spatial loading maps. Bottom row: per-EOF & generalized Sobol bars."""
+    """Map the leading spatial modes and plot the sensitivity of each.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    state
+        State to plot.
+    decade
+        Projection year to plot. Must be one of ``SPATIAL_SNAPSHOT_DECADES``.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     stiles = results_by_state[state]["spatial_tiles"]
     prefix = f"total_{decade}"
     loadings = stiles[f"{prefix}_eof_loadings"]
@@ -1170,7 +1422,22 @@ def plot_cross_state_synthesis(
     decade: int = 2100,
     states: Sequence[str] = STATE_DISPLAY_ORDER,
 ) -> plt.Figure:
-    """3-panel cross-state synthesis: 8x9 ST heatmaps (Gini & Redistribution) + Rural-Share Scaling Law."""
+    """Compare sensitivity across states and relate it to the rural population share.
+
+    Parameters
+    ----------
+    results_by_state
+        Results for each state, keyed by state name, as returned by ``load_state_results()``.
+    decade
+        Projection year to plot. Must be one of ``DECADES``.
+    states
+        States to plot, in display order. States without results are skipped.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure. Nothing is shown or saved.
+    """
     avail = [s for s in states if s in results_by_state]
     fig, axes = plt.subplots(1, 3, figsize=(17.2, 5.4), gridspec_kw={"width_ratios": [1.15, 1.15, 1.05]})
 

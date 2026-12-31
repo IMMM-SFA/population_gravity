@@ -1,15 +1,13 @@
-"""
-Helper functions and core gravity-kernel math for population downscaling.
+"""Gravity suitability, population allocation, and raster input and output.
 
-@author: Hamidreza Zoraghein, Chris R. Vernon
-@date: Created on Mon Dec 11 11:24:13 2017
+Authors: Hamidreza Zoraghein, Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 from contextlib import ExitStack
 import gzip
-from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 import weakref
 
 import numpy as np
@@ -22,10 +20,22 @@ from scipy.spatial import cKDTree
 
 
 def get_raster_with_metadata(source_raster: str) -> Tuple[rasterio.DatasetReader, Dict[str, Any]]:
-    """Open a raster and return ``(dataset, metadata_copy)``.
+    """Open a raster and copy its metadata.
 
-    Callers are responsible for closing the returned dataset (prefer using
-    ``with rasterio.open(...)`` directly where possible).
+    The caller must close the returned dataset. Prefer ``rasterio.open`` as a context
+    manager where possible.
+
+    Parameters
+    ----------
+    source_raster
+        Path to the raster.
+
+    Returns
+    -------
+    dataset : rasterio.io.DatasetReader
+        The open dataset.
+    metadata : dict
+        Copy of the dataset's metadata.
     """
     raster_obj = rasterio.open(source_raster)
     return raster_obj, raster_obj.meta.copy()
@@ -54,13 +64,49 @@ def _open_managed_memory_dataset(
     return dataset
 
 
+def _merge_nodata(
+    raster_objects: Sequence[rasterio.DatasetReader], nodata: Optional[float] = None
+) -> Optional[Any]:
+    """Return the nodata value as a scalar of the rasters' own type.
+
+    ``rasterio`` 1.3.11 and later reject float32's lowest value when it is passed, or
+    stored on the dataset, as a Python float. ``merge`` then returns only zeros. A value
+    of the raster's own type is accepted by every version.
+    """
+    value = nodata if nodata is not None else raster_objects[0].nodata
+    if value is None:
+        return None
+    dtype = np.dtype(raster_objects[0].dtypes[0])
+    with np.errstate(over="ignore"):
+        typed = np.asarray(value, dtype=np.float64).astype(dtype)[()]
+    # Leave values that the type cannot hold for rasterio to report.
+    return typed if np.isclose(float(typed), float(value), equal_nan=True) else value
+
+
 def mosaic(
     raster_list: Sequence[str], out_raster: str, source_metadata: Dict[str, Any]
 ) -> rasterio.DatasetReader:
-    """Create a raster mosaic from multiple raster paths and save to ``out_raster``."""
+    """Merge rasters into one file. Earlier rasters win where they overlap.
+
+    Parameters
+    ----------
+    raster_list
+        Paths of the rasters to merge, highest priority first.
+    out_raster
+        Path of the mosaic to write.
+    source_metadata
+        Rasterio metadata to base the mosaic on. Size and transform are replaced.
+
+    Returns
+    -------
+    rasterio.io.DatasetReader
+        The mosaic, open for reading. The caller must close it.
+    """
     with ExitStack() as stack:
         raster_objects = [stack.enter_context(rasterio.open(i)) for i in raster_list]
-        mosaic_arr, out_transform = merge(raster_objects)
+        mosaic_arr, out_transform = merge(
+            raster_objects, nodata=_merge_nodata(raster_objects)
+        )
 
     meta = source_metadata.copy()
     meta.update(
@@ -80,19 +126,39 @@ def mosaic(
 def mosaic_memory(
     raster_objects: Sequence[rasterio.DatasetReader],
     source_metadata: Dict[str, Any],
-    bounds: Any = None,
-    res: Any = None,
-    nodata: Any = None,
+    bounds: Optional[Tuple[float, float, float, float]] = None,
+    res: Optional[Tuple[float, float]] = None,
+    nodata: Optional[float] = None,
     method: str = "first",
 ) -> rasterio.io.DatasetWriter:
-    """Create an in-memory raster mosaic from open rasterio datasets."""
+    """Merge open rasters into an in-memory dataset.
+
+    Parameters
+    ----------
+    raster_objects
+        Open datasets to merge, highest priority first when ``method="first"``.
+    source_metadata
+        Rasterio metadata to base the mosaic on. Size and transform are replaced.
+    bounds
+        Output bounds as ``(left, bottom, right, top)``. Defaults to the union of inputs.
+    res
+        Output cell size. Defaults to that of the first raster.
+    nodata
+        Nodata value. Defaults to that of the first raster.
+    method
+        Overlap rule passed to ``rasterio.merge.merge``.
+
+    Returns
+    -------
+    rasterio.io.DatasetWriter
+        Open in-memory dataset. Its buffer is released when the dataset is collected.
+    """
     merge_kwargs: Dict[str, Any] = {"method": method}
     if bounds is not None:
         merge_kwargs["bounds"] = bounds
     if res is not None:
         merge_kwargs["res"] = res
-    if nodata is not None:
-        merge_kwargs["nodata"] = nodata
+    merge_kwargs["nodata"] = _merge_nodata(raster_objects, nodata)
 
     mosaic_arr, out_transform = merge(list(raster_objects), **merge_kwargs)
 
@@ -109,7 +175,18 @@ def mosaic_memory(
 
 
 def create_bbox(raster_object: rasterio.DatasetReader) -> np.ndarray:
-    """Create a ``[left, bottom, right, top]`` bounding box array from a rasterio object."""
+    """Get the bounds of a raster as an array.
+
+    Parameters
+    ----------
+    raster_object
+        Open rasterio dataset.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``[left, bottom, right, top]``.
+    """
     return np.array(
         [
             raster_object.bounds.left,
@@ -121,7 +198,18 @@ def create_bbox(raster_object: rasterio.DatasetReader) -> np.ndarray:
 
 
 def raster_to_array(raster: str) -> np.ndarray:
-    """Read band 1 of a raster file into a 2D NumPy array."""
+    """Read the first band of a raster.
+
+    Parameters
+    ----------
+    raster
+        Path to the raster.
+
+    Returns
+    -------
+    numpy.ndarray
+        2D array of band values, with nodata cells left as stored.
+    """
     with rasterio.open(raster) as src_raster:
         return src_raster.read(1)
 
@@ -161,7 +249,22 @@ def array_to_raster(
     output_raster: str,
     legacy_compat: bool = True,
 ) -> None:
-    """Save a 1D within-state NumPy array to a GeoTIFF raster."""
+    """Write state-cell values to a GeoTIFF that matches the template.
+
+    Parameters
+    ----------
+    template_raster_object
+        Template as returned by ``ReadConfig.template_raster``.
+    input_array
+        Value of each state cell, in ``within_indices`` order.
+    within_indices
+        Flattened raster indices of the state cells.
+    output_raster
+        Path of the GeoTIFF to write.
+    legacy_compat
+        Keep the template's values outside the state (``True``) or fill them with nodata
+        (``False``).
+    """
     array = _populate_flat_output(
         template_raster_object, input_array, within_indices, legacy_compat=legacy_compat
     )
@@ -178,7 +281,22 @@ def reshape_array_to_raster(
     output_array: str,
     legacy_compat: bool = True,
 ) -> None:
-    """Reshape a 1D within-state array to the template raster shape and save as ``.npy``."""
+    """Write state-cell values as a 2D ``.npy`` array that matches the template.
+
+    Parameters
+    ----------
+    template_raster_object
+        Template as returned by ``ReadConfig.template_raster``.
+    input_array
+        Value of each state cell, in ``within_indices`` order.
+    within_indices
+        Flattened raster indices of the state cells.
+    output_array
+        Path of the ``.npy`` file to write.
+    legacy_compat
+        Keep the template's values outside the state (``True``) or fill them with nodata
+        (``False``).
+    """
     array = _populate_flat_output(
         template_raster_object, input_array, within_indices, legacy_compat=legacy_compat
     )
@@ -191,7 +309,25 @@ def array_to_raster_memory(
     within_indices: Sequence[int],
     legacy_compat: bool = True,
 ) -> rasterio.io.DatasetWriter:
-    """Save a 1D within-state array to an in-memory rasterio dataset."""
+    """Write state-cell values to an in-memory raster that matches the template.
+
+    Parameters
+    ----------
+    template_raster_object
+        Template as returned by ``ReadConfig.template_raster``.
+    input_array
+        Value of each state cell, in ``within_indices`` order.
+    within_indices
+        Flattened raster indices of the state cells.
+    legacy_compat
+        Keep the template's values outside the state (``True``) or fill them with nodata
+        (``False``).
+
+    Returns
+    -------
+    rasterio.io.DatasetWriter
+        Open in-memory dataset. Its buffer is released when the dataset is collected.
+    """
     array = _populate_flat_output(
         template_raster_object, input_array, within_indices, legacy_compat=legacy_compat
     )
@@ -201,7 +337,20 @@ def array_to_raster_memory(
 def array2d_to_raster_memory(
     array: np.ndarray, raster_profile: Dict[str, Any]
 ) -> rasterio.io.DatasetWriter:
-    """Write a 2D array to an in-memory rasterio dataset."""
+    """Write a 2D array to an in-memory raster.
+
+    Parameters
+    ----------
+    array
+        2D array to write.
+    raster_profile
+        Rasterio profile whose height and width match ``array``.
+
+    Returns
+    -------
+    rasterio.io.DatasetWriter
+        Open in-memory dataset. Its buffer is released when the dataset is collected.
+    """
     return _open_managed_memory_dataset(array, raster_profile, band=1)
 
 
@@ -212,10 +361,31 @@ def join_coords_to_value(
     *,
     vaild_coordinates_csv: Optional[str] = None,
 ) -> pd.DataFrame:
-    """Join non-NODATA CSV raster value outputs to their corresponding X, Y coordinates.
+    """Join a value CSV to cell coordinates, row by row.
 
-    Accepts both ``valid_coordinates_csv`` and the legacy misspelled keyword
-    ``vaild_coordinates_csv`` for backwards compatibility.
+    Rows are matched by position, so the coordinates file must list the same cells in the
+    same order as the values.
+
+    Parameters
+    ----------
+    valid_coordinates_csv
+        Path to the coordinates CSV.
+    valid_raster_values_csv
+        Path to a CSV written with ``write_csv=True``. Gzipped files are accepted.
+    out_csv
+        Optional path for the joined table.
+    vaild_coordinates_csv
+        Misspelled alias of ``valid_coordinates_csv``, kept for backwards compatibility.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Coordinate columns followed by the value column.
+
+    Raises
+    ------
+    ValueError
+        If either input path is missing.
     """
     coords_path = (
         valid_coordinates_csv
@@ -250,11 +420,28 @@ def raster_to_csv(
     export_value_only: bool = True,
     within_indices: Optional[Sequence[int]] = None,
 ) -> None:
-    """Export 1D valid grid cell values (and optionally X, Y coordinates) to CSV.
+    """Write state-cell values to CSV, optionally with coordinates.
 
-    When ``export_value_only=False`` and ``grid_coordinates_array`` covers the full
-    raster extent while ``input_array`` covers only ``within_indices``, pass
-    ``within_indices`` to align coordinates with values.
+    Parameters
+    ----------
+    input_array
+        Value of each state cell.
+    grid_coordinates_array
+        Array whose first two columns are x and y. Used when ``export_value_only=False``.
+    out_csv
+        Path to write. ``.gz`` is appended when ``compress=True``.
+    compress
+        Gzip the file.
+    export_value_only
+        Write only the ``value`` column rather than ``x_coord``, ``y_coord`` and ``value``.
+    within_indices
+        Flattened indices of the state cells. Needed to select coordinates when
+        ``grid_coordinates_array`` covers the whole raster.
+
+    Raises
+    ------
+    ValueError
+        If coordinates and values differ in length and ``within_indices`` is not given.
     """
     if export_value_only:
         df = pd.DataFrame({"value": input_array})
@@ -283,7 +470,20 @@ def raster_to_csv(
 
 
 def gzip_csv_to_array(gzip_csv_file: str, header_rows_to_skip: int = 1) -> np.ndarray:
-    """Read a GZIP-compressed CSV file to a NumPy array."""
+    """Read a gzipped numeric CSV into an array.
+
+    Parameters
+    ----------
+    gzip_csv_file
+        Path to the ``.csv.gz`` file.
+    header_rows_to_skip
+        Number of header rows to skip.
+
+    Returns
+    -------
+    numpy.ndarray
+        Parsed values.
+    """
     with gzip.open(gzip_csv_file, mode="rt") as f:
         return np.genfromtxt(f, delimiter=",", skip_header=header_rows_to_skip)
 
@@ -295,7 +495,26 @@ def all_index_retriever(
     column_col: str = "column",
     all_index_col: str = "all_index",
 ) -> pd.DataFrame:
-    """Build a DataFrame mapping linear raster indices to ``(row, column)``."""
+    """Map each flattened raster index to its row and column.
+
+    Parameters
+    ----------
+    array
+        2D array that supplies the shape.
+    columns
+        Names of the row and column index levels, normally ``["row", "column"]``.
+    row_col
+        Name of the row column in the result.
+    column_col
+        Name of the column column in the result.
+    all_index_col
+        Name of the flattened index column in the result.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per raster cell, in row-major order.
+    """
     shape = array.shape
     index = pd.MultiIndex.from_product([range(s) for s in shape], names=columns)
     df = pd.DataFrame({all_index_col: array.flatten()}, index=index).reset_index()
@@ -306,14 +525,28 @@ def all_index_retriever(
 def build_regular_grid_kernel(
     res: Tuple[float, float], cut_off_meters: float
 ) -> Tuple[np.ndarray, np.ndarray, int, int]:
-    """Construct an analytic 2D Euclidean disk kernel for a regular Cartesian raster.
+    """Build the circular distance kernel for a regular grid.
 
-    Matches ``dist_matrix_calculator``'s ``cut_off_meters + 1`` inclusive radius and
-    zero self-distance exclusion, without reading a coordinate CSV or building a KD-tree.
+    Cells within ``cut_off_meters + 1`` of the center are included and the center itself is
+    excluded, matching ``dist_matrix_calculator()`` without needing coordinates.
+
+    Parameters
+    ----------
+    res
+        Cell size as ``(x, y)`` in metres.
+    cut_off_meters
+        Neighborhood radius in metres.
 
     Returns
     -------
-    (dist_km_2d, valid_mask, ry, rx)
+    dist_km_2d : numpy.ndarray
+        Distance of each kernel cell from the center, in kilometres.
+    valid_mask : numpy.ndarray
+        ``True`` for kernel cells inside the neighborhood.
+    ry : int
+        Kernel half-height in cells.
+    rx : int
+        Kernel half-width in cells.
     """
     dx = abs(float(res[0]))
     dy = abs(float(res[1]))
@@ -339,14 +572,45 @@ def compute_suitability_2d(
     focal_rows: Optional[np.ndarray] = None,
     focal_cols: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Compute exact 2D bounded gravity suitability for all cells via hybrid FFT + sparse pass.
+    """Compute gravity suitability for every cell with a bounded 2D convolution.
 
-    For normal dynamic ranges, a single 2D ``scipy.signal.fftconvolve`` evaluates all
-    cells simultaneously with 2D zero-padded boundaries (eliminating 1D index wrap-around).
-    When ``alpha < 0`` creates extreme dynamic range (e.g., microscopic positive cells
-    raised to ``-2.0`` producing ``> 1e18``), rare extreme outlier cells are split out
-    and accumulated via exact 2D slice scatter-add so FFT ringing never contaminates
-    normal cells.
+    Suitability is the sum over neighbors of ``population ** alpha * exp(-beta * distance)``.
+    One FFT convolution handles most cells. When a negative ``alpha`` produces extreme
+    values, those source cells are added exactly instead, and results below the FFT noise
+    floor are recomputed directly, so rounding error does not reach ordinary cells.
+
+    Parameters
+    ----------
+    total_pop_2d
+        Total population grid. Negative values are treated as zero.
+    alpha
+        Returns-to-scale exponent.
+    beta
+        Distance-decay rate per kilometre.
+    dist_km_2d
+        Kernel distances from ``build_regular_grid_kernel()``.
+    valid_mask
+        Kernel membership from ``build_regular_grid_kernel()``.
+    ry
+        Kernel half-height in cells.
+    rx
+        Kernel half-width in cells.
+    legacy_compat
+        When ``True``, powers are cast to float32 and empty cells weigh 1 if ``alpha`` is
+        zero, as in the 2020 publication. When ``False``, float64 is kept and empty cells
+        weigh nothing.
+    pop_min_threshold
+        In v2 mode, smallest population that contributes when ``alpha`` is negative.
+    focal_rows
+        Row of each cell whose value matters. Limits the exact recomputation.
+    focal_cols
+        Column of each cell whose value matters.
+
+    Returns
+    -------
+    numpy.ndarray
+        Suitability grid with the shape of ``total_pop_2d``. The suitability mask is not
+        applied. If ``focal_rows`` and ``focal_cols`` are given, use only those cells.
     """
     h, w = total_pop_2d.shape
     tot_clean = np.where(total_pop_2d < 0.0, 0.0, total_pop_2d)
@@ -474,15 +738,43 @@ def allocate_population(
     pop_min_threshold: float = 0.0,
     max_decline_iters: int = 10000,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Allocate state-level population change across ``within_indices`` grid cells.
+    """Distribute a change in state population across the state's cells.
 
-    Shared by both projection and calibration to eliminate code duplication.
-    Includes explicit guards for zero change, total depopulation, zero suitability,
-    and zero remaining suitability during decline iterations.
+    Growth is shared in proportion to masked suitability. Decline is shared in proportion
+    to its inverse, so the least suitable cells lose the most; cells that would go negative
+    are set to zero and the remainder is taken from the other cells until none is negative.
+
+    Parameters
+    ----------
+    pop_first_year
+        Starting population of each state cell.
+    suitability_raw
+        Unmasked suitability of each state cell.
+    mask_within
+        Suitability mask value (0.0 to 1.0) of each state cell.
+    pop_t2
+        Target state population.
+    legacy_compat
+        During decline, populated cells with a zero mask get the state's mean mask value
+        (``True``) or 1.0 (``False``).
+    pop_min_threshold
+        In v2 mode, cells left below this after a decline are set to zero and the rest are
+        rescaled to preserve the total.
+    max_decline_iters
+        Maximum number of redistribution rounds.
 
     Returns
     -------
-    (pop_estimates, suitability_effective)
+    pop_estimates : numpy.ndarray
+        Population of each state cell, summing to ``pop_t2``.
+    suitability_effective : numpy.ndarray
+        Weights used for the allocation: masked suitability for growth, its inverse for
+        decline.
+
+    Raises
+    ------
+    ValueError
+        If total suitability is zero or not finite while the population has to change.
     """
     if legacy_compat:
         p1_raw = np.asarray(pop_first_year)
@@ -567,14 +859,22 @@ def allocate_population(
 
 
 def suitability_estimator(pop_dist_params: Sequence[Any]) -> float:
-    """Estimate focal-cell suitability from 1D neighbor offsets without wrap-around.
+    """Compute suitability for one cell from flattened neighbor offsets.
+
+    This is the original per-cell method, kept for reference and testing. Model runs use
+    ``compute_suitability_2d()``.
 
     Parameters
     ----------
-    pop_dist_params:
-        ``(element, ind_diffs, total_population_1st, alpha_parameter, exp_xx_inv_beta_dist)``
-        with optional 2D bounds args ``(n_rows, n_cols, row_diffs, col_diffs)`` at
-        positions 5..8 to prevent horizontal row wrap-around.
+    pop_dist_params
+        ``(element, ind_diffs, total_population_1st, alpha, exp_neg_beta_dist)``, optionally
+        followed by ``(n_rows, n_cols, row_diffs, col_diffs)`` so that neighbors cannot wrap
+        from one raster row to the next.
+
+    Returns
+    -------
+    float
+        Suitability of the cell.
     """
     element = int(pop_dist_params[0])
     ind_diffs = np.asarray(pop_dist_params[1], dtype=np.int64)
@@ -628,7 +928,42 @@ def dist_matrix_calculator(
     row_diff_col: str = "row_diff",
     col_diff_col: str = "col_diff",
 ) -> pd.DataFrame:
-    """Calculate template neighbor distance matrix around ``first_index`` using cKDTree."""
+    """List neighbor offsets and distances around one cell using a KD-tree.
+
+    This is the original method, kept for reference and testing. Model runs use
+    ``build_regular_grid_kernel()``.
+
+    Parameters
+    ----------
+    first_index
+        Flattened index of the center cell.
+    cut_off_meters
+        Neighborhood radius in metres.
+    all_indices
+        Table from ``all_index_retriever()``.
+    coordinate_array
+        Array with x, y and FID columns, ordered by flattened index.
+    row_col
+        Name of the row column in ``all_indices``.
+    column_col
+        Name of the column column in ``all_indices``.
+    all_index_col
+        Name of the flattened index column in ``all_indices``.
+    dis_col
+        Name of the distance column in the result.
+    ind_diff_col
+        Name of the flattened index offset column in the result.
+    row_diff_col
+        Name of the row offset column in the result.
+    col_diff_col
+        Name of the column offset column in the result.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per neighbor with its distance in metres and its index, row and column
+        offsets.
+    """
     cut_off_metres = cut_off_meters + 1
     tree_1 = cKDTree(coordinate_array[first_index : first_index + 1, [0, 1]])
     tree_2 = cKDTree(coordinate_array[:, [0, 1]])
@@ -656,12 +991,12 @@ def dist_matrix_calculator(
 
 
 def pop_min_function(
-    z: Sequence[float],
+    z: Union[Sequence[float], np.ndarray],
     arr_pop_1st: np.ndarray,
     arr_pop_2nd: np.ndarray,
     arr_tot_pop_1st: np.ndarray,
     points_mask: np.ndarray,
-    dist_matrix: Any,
+    dist_matrix: Optional[pd.DataFrame],
     within_indices: Sequence[int],
     ind_diff_col: str = "ind_diff",
     dist_col: str = "dis",
@@ -670,11 +1005,43 @@ def pop_min_function(
     legacy_compat: bool = True,
     pop_min_threshold: float = 0.0,
 ) -> float:
-    """Calibration L1 objective: ``sum(|observed_year2 - predicted_year2|)`` over ``within_indices``.
+    """Calibration objective: total absolute error of the modeled year-two population.
 
-    Uses the fast 2D hybrid-FFT kernel when ``grid_shape`` and ``regular_kernel`` are
-    provided, and falls back to exact bounded vectorized evaluation for direct legacy
-    callers passing a ``dist_matrix`` DataFrame.
+    Parameters
+    ----------
+    z
+        ``(alpha, beta)`` to evaluate.
+    arr_pop_1st
+        Flattened observed population of the setting in year one.
+    arr_pop_2nd
+        Flattened observed population of the setting in year two.
+    arr_tot_pop_1st
+        Flattened observed total population in year one.
+    points_mask
+        Flattened suitability mask.
+    dist_matrix
+        Table from ``dist_matrix_calculator()``. Used only when ``grid_shape`` or
+        ``regular_kernel`` is missing; otherwise pass ``None``.
+    within_indices
+        Flattened raster indices of the state cells.
+    ind_diff_col
+        Name of the index offset column in ``dist_matrix``.
+    dist_col
+        Name of the distance column in ``dist_matrix``.
+    grid_shape
+        Raster shape as ``(rows, columns)``. Together with ``regular_kernel`` this selects
+        the FFT engine.
+    regular_kernel
+        Kernel returned by ``build_regular_grid_kernel()``.
+    legacy_compat
+        Reproduce the published 2020 behavior.
+    pop_min_threshold
+        Smallest population that contributes when ``alpha`` is negative in v2 mode.
+
+    Returns
+    -------
+    float
+        Sum of absolute differences over the state cells, in people.
     """
     a, b = float(z[0]), float(z[1])
     widx = np.asarray(within_indices, dtype=np.int64)

@@ -1,25 +1,43 @@
-"""
-Process population projection by step for the population_gravity model.
+"""Run population downscaling for a single time step.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import TYPE_CHECKING
 
 from population_gravity.downscale_projection import pop_projection
 
+if TYPE_CHECKING:
+    from population_gravity.read_config import ReadConfig
+
 
 class ProcessStep:
-    """Process population downscaling for a single time step."""
+    """Downscale one time step for a configured model.
 
-    def __init__(self, cfg: Any) -> None:
+    The step runs when the object is created. ``Model.downscale()`` is the usual way in;
+    use this class when you want the resulting arrays without reading files back.
+
+    Parameters
+    ----------
+    cfg
+        Configured ``Model`` or ``ReadConfig`` instance. Its ``output_directory`` must
+        already exist.
+
+    Attributes
+    ----------
+    cfg : ReadConfig
+        The configuration passed in.
+    urban_output : numpy.ndarray
+        Projected urban population of each state cell, in ``one_dimension_indices`` order.
+    rural_output : numpy.ndarray
+        Projected rural population of each state cell, in the same order.
+    """
+
+    def __init__(self, cfg: ReadConfig) -> None:
         td = time.time()
         self.cfg = cfg
         log = getattr(cfg, "logger", logging.getLogger("population_gravity"))

@@ -93,7 +93,8 @@ def build_neighbor_mosaic(
                 datasets,
                 bounds=target_bounds,
                 res=target_res,
-                nodata=target_nodata,
+                # A float32 scalar: rasterio >= 1.3.11 rejects this value as a Python float
+                nodata=None if target_nodata is None else np.float32(target_nodata),
             )
             arr = merged[0]
 

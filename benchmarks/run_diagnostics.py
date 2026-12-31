@@ -14,7 +14,7 @@ any file inside ``population_gravity/``:
 6. ``code_quality``        : AST static audit (dead code, unused deps/constants, TODOs, LOC).
 
 Usage:
-    python benchmarks/run_diagnostics.py --output-json benchmarks/baselines/diagnostics_v1.1.2.json
+    python benchmarks/run_diagnostics.py --output-json benchmarks/runs/diagnostics.json
 """
 
 from __future__ import annotations
@@ -1064,7 +1064,7 @@ def main() -> None:
     parser.add_argument("--data-dir", default=None, help="Path to Zenodo data archive.")
     parser.add_argument(
         "--output-json",
-        default=str(_REPO_ROOT / "benchmarks" / "baselines" / "diagnostics_v1.1.2.json"),
+        default=str(_REPO_ROOT / "benchmarks" / "runs" / "diagnostics.json"),
         help="Destination JSON path for diagnostic results.",
     )
     args = parser.parse_args()

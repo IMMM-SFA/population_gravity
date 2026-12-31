@@ -1,17 +1,14 @@
-"""
-Model interface for the population_gravity model.
+"""Model interface: configure, calibrate and downscale.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 import os
 import time
-from typing import Any, Optional, Tuple
+from types import TracebackType
+from typing import Any, Optional, Tuple, Type, Union
 
 import population_gravity.downscale_calibrate as calib
 from population_gravity.logger import Logger
@@ -19,12 +16,161 @@ from population_gravity.process_step import ProcessStep
 
 
 class Model(Logger):
-    """Run the spatial population gravity calibration or downscaling model.
+    """Configure and run gravity-model calibration or downscaling for one state.
 
-    Supports both legacy v1.x exact reproduction (``legacy_compat=True``, default)
-    and improved v2 scientific mode (``legacy_compat=False``, eliminating mask
-    leakage outside ``within_indices``, negative-alpha microscopic population
-    blowups, and empty-cell weighting at ``alpha == 0``).
+    One ``Model`` instance describes one state, one scenario and (for downscaling) one
+    time step. Call ``downscale()`` to allocate a projected state population to the grid,
+    or ``calibrate()`` to estimate the gravity parameters from two historical grids.
+
+    The default ``legacy_compat=True`` reproduces the published Zoraghein and O'Neill
+    (2020) outputs. ``legacy_compat=False`` selects v2 mode, which writes ``nodata``
+    outside the target state, ignores populations too small to be meaningful when
+    ``alpha`` is negative, and gives empty cells no weight when ``alpha`` is zero.
+
+    Parameters
+    ----------
+    config_file
+        Path to a YAML file holding any of the arguments below. Keyword arguments take
+        precedence over the file, and the file over the defaults described here.
+    grid_coordinates_file
+        Path to a CSV with ``XCoord``, ``YCoord`` and ``FID`` columns, one row per raster
+        cell. Optional: coordinates are otherwise derived from the suitability raster.
+    historical_suitability_raster
+        Path to the suitability raster (0.0 to 1.0). Always required. It is also the
+        template that sets the shape, transform, CRS, data type and nodata value of every
+        output.
+    base_rural_pop_raster
+        Path to the rural population raster for the starting year (people per cell).
+        Required by ``downscale()``.
+    base_urban_pop_raster
+        Path to the urban population raster for the starting year (people per cell).
+        Required by ``downscale()``.
+    projected_population_file
+        Path to a CSV with ``Year``, ``UrbanPop``, ``RuralPop`` and ``Scenario`` columns.
+        Required by ``downscale()`` unless both ``urban_pop_proj_n`` and
+        ``rural_pop_proj_n`` are given.
+    one_dimension_indices_file
+        Path to a text file holding a JSON list of the flattened (row-major) indices of
+        the cells inside the target state. Required by both run types.
+    output_directory
+        Directory for outputs and the log file. Created if it does not exist.
+    alpha_urban
+        Urban returns-to-scale exponent applied to surrounding population. Accepted range
+        -10 to 10; calibrated and published values fall within -2 to 2.
+    beta_urban
+        Urban distance-decay rate per kilometre. Same accepted range as ``alpha_urban``.
+    alpha_rural
+        Rural returns-to-scale exponent. Same accepted range as ``alpha_urban``.
+    beta_rural
+        Rural distance-decay rate per kilometre. Same accepted range as ``alpha_urban``.
+    scenario
+        Scenario name, matched without regard to case against the ``Scenario`` column and
+        lowercased in output file names. Always required.
+    state_name
+        Target state name, lowercased in output file names. Always required.
+    historic_base_year
+        Year of the base population rasters. Recorded only; it does not affect results.
+    projection_year
+        Year to downscale to. Selects the row of ``projected_population_file`` and appears
+        in output file names. Required by ``downscale()``.
+    rural_pop_proj_n
+        Projected state rural population. Overrides ``projected_population_file`` when
+        given together with ``urban_pop_proj_n``.
+    urban_pop_proj_n
+        Projected state urban population. Overrides ``projected_population_file`` when
+        given together with ``rural_pop_proj_n``.
+    calibration_urban_year_one_raster
+        Path to the observed urban population raster for the first calibration year.
+        Required by ``calibrate()``, as are the next three rasters.
+    calibration_urban_year_two_raster
+        Path to the observed urban population raster for the second calibration year.
+    calibration_rural_year_one_raster
+        Path to the observed rural population raster for the first calibration year.
+    calibration_rural_year_two_raster
+        Path to the observed rural population raster for the second calibration year.
+    kernel_distance_meters
+        Radius of the neighborhood that contributes to a cell's suitability, in metres.
+        Defaults to 100,000.
+    write_raster
+        Write each output as a GeoTIFF. Defaults to ``True``.
+    write_csv
+        Write each output as a CSV with one ``value`` column, one row per state cell.
+        Defaults to ``False``.
+    write_array1d
+        Write each output as a 1D NumPy array holding only the state's cells.
+        Defaults to ``False``.
+    write_array2d
+        Write each output as a 2D NumPy array with the shape of the template raster.
+        Defaults to ``False``.
+    run_number
+        Identifier appended to output file names. An ``int`` is preceded by an underscore;
+        a string is appended as is. Nothing is appended by default.
+    write_logfile
+        Write a log file to ``output_directory`` as well as logging to stdout.
+        Defaults to ``True``.
+    compress_csv
+        Gzip CSV outputs, adding ``.gz`` to their names. Defaults to ``True``.
+    output_total
+        Also write the total (urban plus rural) population. Defaults to ``True``.
+    write_suitability
+        Write the effective urban and rural suitability used for allocation as 1D arrays.
+        Defaults to ``False``.
+    pass_one_alpha_upper
+        Upper ``alpha`` bound of the calibration grid search (pass one). Defaults to 1.
+    pass_one_alpha_lower
+        Lower ``alpha`` bound of the calibration grid search. Defaults to -1.
+    pass_one_beta_upper
+        Upper ``beta`` bound of the calibration grid search. Defaults to 1.
+    pass_one_beta_lower
+        Lower ``beta`` bound of the calibration grid search. Defaults to 0.
+    pass_two_alpha_upper
+        Upper ``alpha`` bound of the calibration optimizer (pass two). Defaults to 2.
+    pass_two_alpha_lower
+        Lower ``alpha`` bound of the calibration optimizer. Defaults to -2.
+    pass_two_beta_upper
+        Upper ``beta`` bound of the calibration optimizer. Defaults to 2.
+    pass_two_beta_lower
+        Lower ``beta`` bound of the calibration optimizer. Defaults to -0.5.
+    brute_n_alphas
+        Number of evenly spaced ``alpha`` values in the grid search. Defaults to 10.
+    brute_n_betas
+        Number of evenly spaced ``beta`` values in the grid search. Defaults to 5.
+    legacy_compat
+        Reproduce the published 2020 behavior (``True``, the default) or use v2 mode
+        (``False``).
+    pop_min_threshold
+        In v2 mode, cells holding fewer people than this are ignored when ``alpha`` is
+        negative and are set to zero after a decline step. Defaults to 0.01 in v2 mode.
+        Has no effect when ``legacy_compat=True``.
+    optimizer_method
+        ``scipy.optimize.minimize`` method for calibration pass two, such as ``"SLSQP"``,
+        ``"Powell"`` or ``"Nelder-Mead"``. It must support bounds. Defaults to
+        ``"SLSQP"``.
+
+    Raises
+    ------
+    ValueError
+        If ``historical_suitability_raster``, ``scenario`` or ``state_name`` is missing, or
+        a value cannot be converted or is out of range.
+    FileNotFoundError
+        If an input path does not exist.
+    NotADirectoryError
+        If ``output_directory`` is an existing file.
+
+    Examples
+    --------
+    >>> from population_gravity import Model
+    >>> with Model(
+    ...     historical_suitability_raster="vermont_mask_short_term.tif",
+    ...     base_urban_pop_raster="vermont_urban_2010_1km.tif",
+    ...     base_rural_pop_raster="vermont_rural_2010_1km.tif",
+    ...     projected_population_file="vermont_SSP2_popproj.csv",
+    ...     one_dimension_indices_file="vermont_within_indices.txt",
+    ...     output_directory="outputs",
+    ...     alpha_urban=2.0, beta_urban=1.78, alpha_rural=0.08, beta_rural=1.42,
+    ...     scenario="SSP2", state_name="vermont", projection_year=2020,
+    ... ) as model:
+    ...     model.downscale()  # doctest: +SKIP
     """
 
     def __init__(
@@ -51,29 +197,29 @@ class Model(Logger):
         calibration_urban_year_two_raster: Optional[str] = None,
         calibration_rural_year_one_raster: Optional[str] = None,
         calibration_rural_year_two_raster: Optional[str] = None,
-        kernel_distance_meters: Optional[float] = 100000.0,
-        write_raster: bool = True,
-        write_csv: bool = False,
-        write_array1d: bool = False,
-        write_array2d: bool = False,
-        run_number: Any = "",
-        write_logfile: bool = True,
-        compress_csv: bool = True,
-        output_total: bool = True,
-        write_suitability: bool = False,
-        pass_one_alpha_upper: float = 1.0,
-        pass_one_alpha_lower: float = -1.0,
-        pass_one_beta_upper: float = 1.0,
-        pass_one_beta_lower: float = 0.0,
-        pass_two_alpha_upper: float = 2.0,
-        pass_two_alpha_lower: float = -2.0,
-        pass_two_beta_upper: float = 2.0,
-        pass_two_beta_lower: float = -0.5,
-        brute_n_alphas: int = 10,
-        brute_n_betas: int = 5,
-        legacy_compat: bool = True,
+        kernel_distance_meters: Optional[float] = None,
+        write_raster: Optional[bool] = None,
+        write_csv: Optional[bool] = None,
+        write_array1d: Optional[bool] = None,
+        write_array2d: Optional[bool] = None,
+        run_number: Optional[Union[int, str]] = None,
+        write_logfile: Optional[bool] = None,
+        compress_csv: Optional[bool] = None,
+        output_total: Optional[bool] = None,
+        write_suitability: Optional[bool] = None,
+        pass_one_alpha_upper: Optional[float] = None,
+        pass_one_alpha_lower: Optional[float] = None,
+        pass_one_beta_upper: Optional[float] = None,
+        pass_one_beta_lower: Optional[float] = None,
+        pass_two_alpha_upper: Optional[float] = None,
+        pass_two_alpha_lower: Optional[float] = None,
+        pass_two_beta_upper: Optional[float] = None,
+        pass_two_beta_lower: Optional[float] = None,
+        brute_n_alphas: Optional[int] = None,
+        brute_n_betas: Optional[int] = None,
+        legacy_compat: Optional[bool] = None,
         pop_min_threshold: Optional[float] = None,
-        optimizer_method: str = "SLSQP",
+        optimizer_method: Optional[str] = None,
     ) -> None:
         super().__init__(
             config_file=config_file,
@@ -126,17 +272,36 @@ class Model(Logger):
     def __enter__(self) -> "Model":
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> None:
         self.close_logger()
 
     @staticmethod
     def make_dir(pth: Optional[str]) -> None:
-        """Create directory if it does not already exist."""
+        """Create a directory, including parents, if it does not already exist.
+
+        Parameters
+        ----------
+        pth
+            Directory to create. ``None`` is ignored.
+        """
         if pth is not None and not os.path.exists(pth):
             os.makedirs(pth, exist_ok=True)
 
     def initialize(self) -> None:
-        """Set up output directory, logger, and log active run parameters."""
+        """Create the output directory, start logging and record the run parameters.
+
+        Called by ``calibrate()`` and ``downscale()``; there is no need to call it directly.
+
+        Raises
+        ------
+        ValueError
+            If ``output_directory`` was not provided.
+        """
         if self.output_directory is None:
             raise ValueError("`output_directory` must be provided.")
 
@@ -218,11 +383,25 @@ class Model(Logger):
             )
 
     def calibrate(self) -> Tuple[float, float, float, float]:
-        """Calibrate urban/rural alpha and beta parameters and return them.
+        """Estimate urban and rural ``alpha`` and ``beta`` from two historical grids.
+
+        Writes ``<state>_<scenario>_calibration_parameters.csv`` to ``output_directory``.
 
         Returns
         -------
-        (alpha_urban, alpha_rural, beta_urban, beta_rural)
+        alpha_urban : float
+            Calibrated urban returns-to-scale exponent.
+        alpha_rural : float
+            Calibrated rural returns-to-scale exponent.
+        beta_urban : float
+            Calibrated urban distance-decay rate.
+        beta_rural : float
+            Calibrated rural distance-decay rate.
+
+        Raises
+        ------
+        ValueError
+            If a calibration raster, the state indices or the output directory is missing.
         """
         self._validate_calibration_inputs()
         self.initialize()
@@ -238,7 +417,19 @@ class Model(Logger):
             self.close()
 
     def downscale(self) -> None:
-        """Downscale urban and rural population projections for the target year."""
+        """Allocate the projected urban and rural population for ``projection_year`` to the grid.
+
+        Results are written to ``output_directory`` in the formats selected by the
+        ``write_*`` arguments. Nothing is returned.
+
+        Raises
+        ------
+        ValueError
+            If a required argument is missing, or total suitability is zero while the
+            population still has to change.
+        KeyError
+            If the projection file has no row for the requested year and scenario.
+        """
         self._validate_downscale_inputs()
         self.initialize()
         td = time.time()
@@ -252,6 +443,6 @@ class Model(Logger):
             self.close()
 
     def close(self) -> None:
-        """End model run and detach/close owned log handlers."""
+        """Log the end time and close the log handlers owned by this instance."""
         self.logger.info("End time:  %s", time.strftime("%Y-%m-%d %H:%M:%S"))
         self.close_logger()

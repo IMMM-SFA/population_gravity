@@ -1,10 +1,6 @@
-"""
-Neighbor lookup and multi-state raster mosaicking utilities for multi-decade runs.
+"""Find neighboring states and mosaic their outputs between time steps.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
@@ -13,7 +9,7 @@ from contextlib import ExitStack
 from importlib import resources
 import logging
 import os
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -30,7 +26,24 @@ def mask_raster(
     raster_object: rasterio.DatasetReader,
     source_window: rasterio.windows.Window,
 ) -> np.ndarray:
-    """Subset a mosaic using ``source_window`` and write to ``file_name``."""
+    """Write a window of an open raster to a new file.
+
+    Parameters
+    ----------
+    metadata
+        Rasterio metadata to base the output on. Size and transform are replaced.
+    file_name
+        Path of the raster to write.
+    raster_object
+        Open dataset to read from.
+    source_window
+        Window to extract.
+
+    Returns
+    -------
+    numpy.ndarray
+        The extracted 2D array.
+    """
     masked = raster_object.read(1, window=source_window)
     meta = metadata.copy()
     meta.update(
@@ -50,7 +63,22 @@ def mask_raster_memory(
     raster_object: rasterio.DatasetReader,
     source_window: rasterio.windows.Window,
 ) -> rasterio.io.DatasetWriter:
-    """Subset a mosaic using ``source_window`` and return a managed in-memory dataset."""
+    """Copy a window of an open raster to an in-memory dataset.
+
+    Parameters
+    ----------
+    metadata
+        Rasterio metadata to base the output on. Size and transform are replaced.
+    raster_object
+        Open dataset to read from.
+    source_window
+        Window to extract.
+
+    Returns
+    -------
+    rasterio.io.DatasetWriter
+        Open in-memory dataset. Its buffer is released when the dataset is collected.
+    """
     masked = raster_object.read(1, window=source_window)
     meta = metadata.copy()
     meta.update(
@@ -65,15 +93,40 @@ def mask_raster_memory(
 
 def construct_file_name(
     state_name: str,
-    prev_step: Any,
+    prev_step: Union[int, str],
     designation: str,
     scenario: str,
     output_directory: str,
-    run_number: Any = "",
+    run_number: Union[int, str] = "",
     suffix: str = "",
     extension: str = ".tif",
 ) -> str:
-    """Construct full file path for a state's output spatial file."""
+    """Build the path of a state's output file.
+
+    Parameters
+    ----------
+    state_name
+        State name as it appears in the file name.
+    prev_step
+        Year in the file name.
+    designation
+        ``"urban"``, ``"rural"`` or ``"total"``.
+    scenario
+        Scenario as it appears in the file name.
+    output_directory
+        Directory that holds the outputs.
+    run_number
+        Run identifier in the file names.
+    suffix
+        Text that replaces ``run_number`` in the file names when given.
+    extension
+        File ending, for example ``".tif"`` or ``"_1d.npy"``.
+
+    Returns
+    -------
+    str
+        Full path of the file.
+    """
     if len(suffix) > 0:
         fle = f"{state_name}_1km_{scenario}_{designation}_{prev_step}{suffix}{extension}"
     else:
@@ -85,14 +138,22 @@ def construct_file_name(
 def get_state_neighbors(
     state_name: str, kernel_distance_meters: float = 150000.0
 ) -> List[str]:
-    """Return target state and neighboring states from bundled lookup tables.
+    """List a state and its neighbors from the bundled lookup tables.
 
-    Uses ``neighboring_states_150km.csv`` by default so square bounding-box corners
-    of a 100 km buffer are fully covered. Isolated states not present in the CONUS
-    table (e.g., ``alaska``, ``hawaii``) return ``[state_name.lower()]``.
-    The target state is always placed first; remaining neighbors are ordered in
-    reverse-alphabetical order so ``rasterio.merge(method="first")`` matches
-    alphabetical last-writer-wins mosaicking.
+    Parameters
+    ----------
+    state_name
+        Target state, lowercase with underscores.
+    kernel_distance_meters
+        Distance used to choose the lookup table: up to 100 km uses the 100 km table,
+        anything larger the 150 km table.
+
+    Returns
+    -------
+    list of str
+        The target state, then its neighbors in reverse alphabetical order. That order
+        makes ``rasterio.merge`` reproduce the published mosaics. States without an entry,
+        such as Alaska and Hawaii, return only themselves.
     """
     target = state_name.strip().lower()
     csv_name = (
@@ -113,23 +174,62 @@ def get_state_neighbors(
 
 
 def construct_file_list(
-    prev_step: Any,
+    prev_step: Union[int, str],
     setting: str,
     state_name: str,
     scenario: str,
     output_directory: str,
-    run_number: Any = "",
+    run_number: Union[int, str] = "",
     suffix: str = "",
     kernel_distance_meters: float = 150000.0,
     template_rasters: Optional[Dict[str, Tuple[Any, ...]]] = None,
     within_indices_map: Optional[Dict[str, Sequence[int]]] = None,
     legacy_compat: bool = True,
 ) -> List[rasterio.DatasetReader]:
-    """Open spatial files from ``prev_step`` for ``state_name`` and its neighbors.
+    """Open the previous step's outputs for a state and its neighbors.
 
-    Prefers ``.tif`` GeoTIFF files. For ``_1d.npy``, ``_2d.npy``, or ``.csv.gz``
-    files, supply per-state ``template_rasters`` (and ``within_indices_map`` for
-    1D/CSV formats) keyed by lowercase state name.
+    For each state the first existing format is used, in the order ``.tif``, ``_1d.npy``,
+    ``_2d.npy``, ``.csv.gz``.
+
+    Parameters
+    ----------
+    prev_step
+        Year of the outputs to open.
+    setting
+        ``"urban"``, ``"rural"`` or ``"total"``.
+    state_name
+        Target state.
+    scenario
+        Scenario name. Lowercased before matching file names.
+    output_directory
+        Directory that holds the outputs of every state.
+    run_number
+        Run identifier in the file names.
+    suffix
+        Text that replaces ``run_number`` in the file names when given.
+    kernel_distance_meters
+        Distance used to choose the lookup table: up to 100 km uses the 100 km table,
+        anything larger the 150 km table.
+    template_rasters
+        Template tuple for each state, keyed by lowercase name. Needed for ``.npy`` and
+        ``.csv.gz`` files.
+    within_indices_map
+        State indices for each state, keyed by lowercase name. Needed for ``_1d.npy`` and
+        ``.csv.gz`` files.
+    legacy_compat
+        How cells outside a state are filled when a raster is rebuilt from an array.
+
+    Returns
+    -------
+    list of rasterio.io.DatasetReader
+        Open datasets, target state first. The caller must close them.
+
+    Raises
+    ------
+    FileNotFoundError
+        If any state has no output for ``prev_step``.
+    ValueError
+        If a non-GeoTIFF file is found without the information needed to rebuild it.
     """
     out_list: List[rasterio.DatasetReader] = []
     neighbors = get_state_neighbors(
@@ -213,13 +313,13 @@ def construct_file_list(
 
 
 def mosaic_neighbors(
-    yr: Any,
+    yr: Union[int, str],
     metadata: Dict[str, Any],
     bbox: Sequence[float],
     state_name: str,
     scenario: str,
     output_directory: str,
-    run_number: Any = "",
+    run_number: Union[int, str] = "",
     suffix: str = "",
     res: Optional[Tuple[float, float]] = None,
     kernel_distance_meters: float = 150000.0,
@@ -227,7 +327,49 @@ def mosaic_neighbors(
     within_indices_map: Optional[Dict[str, Sequence[int]]] = None,
     legacy_compat: bool = True,
 ) -> Tuple[rasterio.io.DatasetWriter, rasterio.io.DatasetWriter]:
-    """Build clipped in-memory urban and rural neighbor mosaics for ``state_name`` at year ``yr``."""
+    """Build urban and rural mosaics of a state and its neighbors for one year.
+
+    Use the result as the base population for the target state's next time step.
+
+    Parameters
+    ----------
+    yr
+        Year of the outputs to mosaic.
+    metadata
+        Rasterio metadata of the target state's template (``ReadConfig.metadata``).
+    bbox
+        Bounds of the target state's template (``ReadConfig.bbox``).
+    state_name
+        Target state.
+    scenario
+        Scenario name.
+    output_directory
+        Directory that holds the outputs of every state.
+    run_number
+        Run identifier in the file names.
+    suffix
+        Text that replaces ``run_number`` in the file names when given.
+    res
+        Output cell size. Defaults to that of the first raster.
+    kernel_distance_meters
+        Distance used to choose the lookup table: up to 100 km uses the 100 km table,
+        anything larger the 150 km table.
+    template_rasters
+        Template tuple for each state, keyed by lowercase name. Needed for ``.npy`` and
+        ``.csv.gz`` files.
+    within_indices_map
+        State indices for each state, keyed by lowercase name. Needed for ``_1d.npy`` and
+        ``.csv.gz`` files.
+    legacy_compat
+        How cells outside a state are filled when a raster is rebuilt from an array.
+
+    Returns
+    -------
+    urban : rasterio.io.DatasetWriter
+        In-memory urban mosaic clipped to ``bbox``.
+    rural : rasterio.io.DatasetWriter
+        In-memory rural mosaic clipped to ``bbox``.
+    """
     bounds = tuple(float(x) for x in bbox)
     nodata = metadata.get("nodata", None)
 

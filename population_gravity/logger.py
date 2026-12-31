@@ -1,33 +1,29 @@
-"""
-Logger for the population_gravity model.
+"""Package-scoped logging for model runs.
 
-@author   Chris R. Vernon
-@email:   chris.vernon@pnnl.gov
-
-License:  BSD 2-Clause, see LICENSE and DISCLAIMER files
+Author: Chris R. Vernon. License: BSD 2-Clause, see LICENSE and DISCLAIMER.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
-from typing import List
+from typing import Any, List
 
 from population_gravity.read_config import ReadConfig
 
 
 class Logger(ReadConfig):
-    """Initialize a package-scoped logger outputting to stdout and optionally a log file.
+    """Add stdout and optional file logging to ``ReadConfig``.
 
-    Uses a dedicated ``population_gravity`` logger (never mutating the global root
-    logger or calling ``logging.shutdown()``) so callers, test runners, and
-    notebooks retain full control over their own logging configuration.
+    Uses the ``population_gravity`` logger. The root logger is never modified and
+    ``logging.shutdown()`` is never called, so applications, notebooks and test runners
+    keep control of their own logging. Accepts the same arguments as ``Model``.
     """
 
     LOGGER_NAME = "population_gravity"
     LOG_FORMAT_STRING = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._log_handlers: List[logging.Handler] = []
         super().__init__(*args, **kwargs)
 
@@ -72,7 +68,7 @@ class Logger(ReadConfig):
         self._log_handlers.append(handler)
 
     def close_logger(self) -> None:
-        """Close and detach handlers owned by this logger instance (or package logger)."""
+        """Detach and close the handlers attached by this instance."""
         log = logging.getLogger(self.LOGGER_NAME)
         owned = getattr(self, "_log_handlers", None)
         handlers_to_close = list(owned) if owned is not None else list(log.handlers)

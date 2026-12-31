@@ -1,4 +1,4 @@
-"""Example runner demonstrating single-step downscaling with population_gravity."""
+"""Example: downscale one state for one time step from the Zenodo archive."""
 
 from __future__ import annotations
 
@@ -27,7 +27,39 @@ def run_state_step(
     rural_pop_n: Optional[float] = None,
     legacy_compat: bool = True,
 ) -> None:
-    """Run a single downscaling step for ``state_name``."""
+    """Downscale one state for one time step using archive-style file names.
+
+    Parameters
+    ----------
+    root_dir
+        Directory that holds one folder per state, as in the Zenodo archive.
+    state_name
+        State folder name, lowercase with underscores.
+    scenario
+        ``"SSP2"``, ``"SSP3"`` or ``"SSP5"``.
+    hist_year
+        Year of the base population rasters.
+    projection_year
+        Year to downscale to.
+    alpha_urban
+        Urban returns-to-scale exponent.
+    alpha_rural
+        Rural returns-to-scale exponent.
+    beta_urban
+        Urban distance-decay rate per kilometre.
+    beta_rural
+        Rural distance-decay rate per kilometre.
+    output_dir
+        Directory for the output GeoTIFFs.
+    kernel_distance_meters
+        Neighborhood radius in metres.
+    urban_pop_n
+        Projected urban total. Read from the projection file unless both totals are given.
+    rural_pop_n
+        Projected rural total.
+    legacy_compat
+        Reproduce the published 2020 behavior.
+    """
     input_dir = Path(root_dir) / state_name / "inputs"
     prefix = (
         state_name
